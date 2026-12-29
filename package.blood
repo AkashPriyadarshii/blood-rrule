@@ -1,10 +1,4 @@
-package rrule {
-    name: "blood-rrule"
-    version: "0.1.0"
-    edition: "2026"
-    root: "src/lib.blood"
-    symbols: [
-        "rrule_validate",
-        "rrule_expand",
-    ]
+Package {
+    name: "rrule"
+    ffi: Ffi { symbols: ["rrule_*"] }
 }

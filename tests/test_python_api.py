@@ -33,6 +33,20 @@ class TestVectorSchema(unittest.TestCase):
             else:
                 self.assertEqual(vec["expected"], [])
 
+    def test_vector_internal_consistency(self) -> None:
+        vectors = {v["id"]: v for v in json.loads(VECTORS_PATH.read_text(encoding="utf-8"))}
+        # Leap day yearly omits non-leap years per RFC 5545 section 3.3.10.
+        self.assertEqual(
+            vectors["yearly-leap-day"]["expected"],
+            ["20240229", "20280229", "20320229"],
+        )
+        # daily-until description matches its UNTIL value (September 5, 1997).
+        self.assertIn("September 5, 1997", vectors["daily-until"]["description"])
+        self.assertIn("19970905", vectors["daily-until"]["rrule"])
+        # weekly-5 id matches COUNT=5 and expected length 5.
+        self.assertIn("weekly-5", vectors)
+        self.assertEqual(len(vectors["weekly-5"]["expected"]), 5)
+
 
 class TestPythonWrapper(unittest.TestCase):
     def test_public_api_exports(self) -> None:
@@ -46,11 +60,11 @@ class TestPythonWrapper(unittest.TestCase):
                 parsed = blood_rrule.parse(vec["rrule"])
                 self.assertIn("FREQ", parsed)
                 self.assertIn(parsed["FREQ"], {"DAILY", "WEEKLY", "MONTHLY", "YEARLY"})
-                self.assertTrue(blood_rrule.validate(vec["rrule"]))
+                self.assertTrue(blood_rrule.validate(vec["rrule"], allow_fallback=True))
             else:
                 with self.assertRaises(blood_rrule.RRuleError):
                     blood_rrule.parse(vec["rrule"])
-                self.assertFalse(blood_rrule.validate(vec["rrule"]))
+                self.assertFalse(blood_rrule.validate(vec["rrule"], allow_fallback=True))
 
     def test_parse_rrule_prefix(self) -> None:
         parsed = blood_rrule.parse("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR;COUNT=6")
@@ -80,9 +94,80 @@ class TestPythonWrapper(unittest.TestCase):
                 with self.assertRaises(blood_rrule.RRuleError):
                     blood_rrule.parse(rule)
 
+    def test_rejects_unicode_digits_and_trailing_newlines(self) -> None:
+        bad_rules = [
+            "FREQ=DAILY;INTERVAL=\u00b2",  # '²'
+            "FREQ=DAILY;COUNT=\u2461",     # '②'
+            "FREQ=YEARLY;BYMONTH=\u00b2",  # '²'
+            "FREQ=MONTHLY;BYMONTHDAY=\u2461",  # '②'
+            "FREQ=WEEKLY;BYDAY=MO\n",
+            "FREQ=WEEKLY;WKST=MO\n",
+            "FREQ=DAILY;UNTIL=20260101\n",
+        ]
+        for rule in bad_rules:
+            with self.subTest(rule=rule):
+                with self.assertRaises(blood_rrule.RRuleError):
+                    blood_rrule.parse(rule)
+
+    def test_rejects_invalid_until_calendar_dates(self) -> None:
+        bad_rules = [
+            "FREQ=DAILY;UNTIL=20260230",
+            "FREQ=DAILY;UNTIL=20261301",
+            "FREQ=DAILY;UNTIL=20260101T259999Z",
+            "FREQ=DAILY;UNTIL=00000101",
+        ]
+        for rule in bad_rules:
+            with self.subTest(rule=rule):
+                with self.assertRaises(blood_rrule.RRuleError):
+                    blood_rrule.parse(rule)
+
+    def test_rejects_duplicate_keys_and_i32_overflow(self) -> None:
+        bad_rules = [
+            "FREQ=DAILY;FREQ=WEEKLY",
+            "FREQ=DAILY;INTERVAL=1;INTERVAL=2",
+            "FREQ=DAILY;COUNT=1;COUNT=2",
+            "FREQ=DAILY;INTERVAL=2147483648",
+            "FREQ=DAILY;COUNT=9999999999",
+        ]
+        for rule in bad_rules:
+            with self.subTest(rule=rule):
+                with self.assertRaises(blood_rrule.RRuleError):
+                    blood_rrule.parse(rule)
+
+    def test_rejects_byday_ordinals_on_daily_and_weekly(self) -> None:
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.parse("FREQ=DAILY;BYDAY=1MO;COUNT=2")
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.parse("FREQ=WEEKLY;BYDAY=-1FR;COUNT=2")
+        # Valid on MONTHLY and YEARLY
+        self.assertEqual(
+            blood_rrule.parse("FREQ=MONTHLY;BYDAY=1FR;COUNT=3")["BYDAY"],
+            ["1FR"],
+        )
+        self.assertEqual(
+            blood_rrule.parse("FREQ=YEARLY;BYDAY=-1FR;COUNT=2")["BYDAY"],
+            ["-1FR"],
+        )
+
+    def test_validate_requires_explicit_allow_fallback(self) -> None:
+        if blood_rrule._default_lib_path() is None:
+            with self.assertRaises(FileNotFoundError):
+                blood_rrule.validate("FREQ=DAILY;COUNT=1")
+        self.assertTrue(blood_rrule.validate("FREQ=DAILY;COUNT=1", allow_fallback=True))
+        self.assertFalse(blood_rrule.validate("FREQ=DAILY;COUNT=\u00b2", allow_fallback=True))
+
+    def test_non_ascii_safety(self) -> None:
+        self.assertFalse(blood_rrule.validate("FREQ=DAILY;COUNT=1\u00e9", allow_fallback=True))
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.expand("FREQ=DAILY;COUNT=1\u00e9", "20260101")
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101\u00e9")
+
     def test_expand_rejects_invalid_args(self) -> None:
         with self.assertRaises(blood_rrule.RRuleError):
             blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101", max_count=0)
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101", max_count=2_147_483_648)
         with self.assertRaises(blood_rrule.RRuleError):
             blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101", buf_size=0)
 

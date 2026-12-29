@@ -6,6 +6,7 @@ import ctypes
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,11 @@ VALID_PARTS = frozenset(
     {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "WKST"}
 )
 
-_DT_RE = re.compile(r"^\d{8}(T\d{6}Z?)?$")
-_BYDAY_ITEM_RE = re.compile(r"^([+-]?(?:[1-9]|[1-4]\d|5[0-3]))?(MO|TU|WE|TH|FR|SA|SU)$")
+_I32_MAX = 2_147_483_647
+_ASCII_UINT_RE = re.compile(r"[0-9]+")
+_ASCII_SINT_RE = re.compile(r"[+-]?[0-9]+")
+_DT_RE = re.compile(r"[0-9]{8}(?:T[0-9]{6}Z?)?")
+_BYDAY_ITEM_RE = re.compile(r"([+-]?(?:[1-9]|[1-4][0-9]|5[0-3]))?(MO|TU|WE|TH|FR|SA|SU)")
 
 _LIB_NAMES = {
     "linux": "librrule.so",
@@ -48,6 +52,7 @@ _ERROR_MESSAGES = {
     -13: "COUNT and UNTIL are mutually exclusive",
     -14: "invalid dtstart value",
     -15: "output buffer too small",
+    -16: "duplicate RRULE part",
 }
 
 
@@ -62,9 +67,44 @@ class _BloodSlice(ctypes.Structure):
     ]
 
 
+def _encode_ascii(value: str, field_name: str) -> bytes:
+    if not isinstance(value, str):
+        raise RRuleError(f"{field_name} must be a string")
+    try:
+        return value.encode("ascii", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise RRuleError(f"{field_name} must contain ASCII characters only") from exc
+
+
 def _make_slice(data: bytes | bytearray) -> tuple[_BloodSlice, Any]:
     buf = ctypes.create_string_buffer(bytes(data), len(data))
     return _BloodSlice(ctypes.cast(buf, ctypes.c_void_p), len(data)), buf
+
+
+def _validate_calendar_datetime(value: str) -> bool:
+    if _DT_RE.fullmatch(value) is None:
+        return False
+    fmt = "%Y%m%d"
+    raw = value
+    if len(value) == 15:
+        fmt = "%Y%m%dT%H%M%S"
+    elif len(value) == 16:
+        fmt = "%Y%m%dT%H%M%S"
+        raw = value[:-1]
+    try:
+        dt = datetime.strptime(raw, fmt)
+    except ValueError:
+        return False
+    return 1 <= dt.year <= 9999
+
+
+def _parse_i32_positive(value: str, key: str) -> int:
+    if _ASCII_UINT_RE.fullmatch(value) is None:
+        raise RRuleError(f"invalid {key} value: {value!r}")
+    num = int(value)
+    if num <= 0 or num > _I32_MAX:
+        raise RRuleError(f"invalid {key} value: {value!r}")
+    return num
 
 
 def _default_lib_path() -> Path | None:
@@ -104,7 +144,7 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
 def _strip_prefix(rule: str) -> str:
     if not isinstance(rule, str):
         raise RRuleError("rule must be a string")
-    text = rule.strip()
+    text = rule
     if text.startswith("RRULE:"):
         text = text[6:]
     if not text:
@@ -116,6 +156,7 @@ def parse(rule: str) -> dict[str, Any]:
     """Parse and validate an RFC 5545 RRULE string into structured parts."""
     text = _strip_prefix(rule)
     parsed: dict[str, Any] = {}
+    has_byday_ordinal = False
     for segment in text.split(";"):
         if "=" not in segment:
             raise RRuleError(f"invalid RRULE segment: {segment!r}")
@@ -124,28 +165,31 @@ def parse(rule: str) -> dict[str, Any]:
             raise RRuleError(f"invalid RRULE segment: {segment!r}")
         if key not in VALID_PARTS:
             raise RRuleError(f"unsupported RRULE part: {key!r}")
+        if key in parsed:
+            raise RRuleError(f"duplicate RRULE part: {key!r}")
         if key == "FREQ":
             if value not in VALID_FREQS:
                 raise RRuleError(f"invalid FREQ value: {value!r}")
             parsed[key] = value
         elif key in ("INTERVAL", "COUNT"):
-            if not value.isdigit() or int(value) <= 0:
-                raise RRuleError(f"invalid {key} value: {value!r}")
-            parsed[key] = int(value)
+            parsed[key] = _parse_i32_positive(value, key)
         elif key == "UNTIL":
-            if not _DT_RE.match(value):
+            if not _validate_calendar_datetime(value):
                 raise RRuleError(f"invalid UNTIL value: {value!r}")
             parsed[key] = value
         elif key == "BYDAY":
             items = value.split(",")
             for item in items:
-                if not _BYDAY_ITEM_RE.match(item):
+                m = _BYDAY_ITEM_RE.fullmatch(item)
+                if m is None:
                     raise RRuleError(f"invalid BYDAY item: {item!r}")
+                if m.group(1) is not None:
+                    has_byday_ordinal = True
             parsed[key] = items
         elif key == "BYMONTHDAY":
             days: list[int] = []
             for item in value.split(","):
-                if not re.fullmatch(r"[+-]?\d+", item):
+                if _ASCII_SINT_RE.fullmatch(item) is None:
                     raise RRuleError(f"invalid BYMONTHDAY item: {item!r}")
                 num = int(item)
                 if num == 0 or num < -31 or num > 31:
@@ -155,7 +199,7 @@ def parse(rule: str) -> dict[str, Any]:
         elif key == "BYMONTH":
             months: list[int] = []
             for item in value.split(","):
-                if not item.isdigit():
+                if _ASCII_UINT_RE.fullmatch(item) is None:
                     raise RRuleError(f"invalid BYMONTH item: {item!r}")
                 num = int(item)
                 if num < 1 or num > 12:
@@ -171,23 +215,41 @@ def parse(rule: str) -> dict[str, Any]:
         raise RRuleError("missing required FREQ part")
     if "COUNT" in parsed and "UNTIL" in parsed:
         raise RRuleError("COUNT and UNTIL are mutually exclusive")
+    if has_byday_ordinal and parsed["FREQ"] in ("DAILY", "WEEKLY"):
+        raise RRuleError(f"BYDAY ordinals are not allowed for FREQ={parsed['FREQ']}")
     parsed.setdefault("INTERVAL", 1)
     parsed.setdefault("WKST", "MO")
     return parsed
 
 
-def validate(rule: str, *, lib: ctypes.CDLL | None = None) -> bool:
-    """Validate an RFC 5545 RRULE string using the native library when available."""
+def validate(
+    rule: str,
+    *,
+    lib: ctypes.CDLL | None = None,
+    allow_fallback: bool = False,
+) -> bool:
+    """Validate an RFC 5545 RRULE string using the native Blood library.
+
+    Raises FileNotFoundError when the compiled library is absent unless
+    ``allow_fallback=True`` is explicitly passed to opt into pure-Python parsing.
+    """
     if lib is None:
         try:
             lib = load_library()
         except FileNotFoundError:
+            if not allow_fallback:
+                raise
             try:
+                _encode_ascii(rule, "rule")
                 parse(rule)
                 return True
             except RRuleError:
                 return False
-    rule_slice, _rule_buf = _make_slice(rule.encode("ascii", errors="strict"))
+    try:
+        rule_bytes = _encode_ascii(rule, "rule")
+    except RRuleError:
+        return False
+    rule_slice, _rule_buf = _make_slice(rule_bytes)
     return int(lib.rrule_validate(rule_slice)) == 0
 
 
@@ -200,19 +262,27 @@ def expand(
     lib: ctypes.CDLL | None = None,
 ) -> list[str]:
     """Expand an RFC 5545 RRULE via the compiled Blood C-ABI shared library."""
-    if max_count <= 0:
-        raise RRuleError("max_count must be positive")
-    if buf_size <= 0:
-        raise RRuleError("buf_size must be positive")
+    if not isinstance(max_count, int) or isinstance(max_count, bool) or max_count <= 0 or max_count > _I32_MAX:
+        raise RRuleError("max_count must be an integer between 1 and 2147483647")
+    if not isinstance(buf_size, int) or isinstance(buf_size, bool) or buf_size <= 0:
+        raise RRuleError("buf_size must be a positive integer")
+    rule_bytes = _encode_ascii(rule, "rule")
+    dt_bytes = _encode_ascii(dtstart, "dtstart")
     native = lib if lib is not None else load_library()
-    rule_slice, _rule_buf = _make_slice(rule.encode("ascii", errors="strict"))
-    dt_slice, _dt_buf = _make_slice(dtstart.encode("ascii", errors="strict"))
+    rule_slice, _rule_buf = _make_slice(rule_bytes)
+    dt_slice, _dt_buf = _make_slice(dt_bytes)
     out_buf = ctypes.create_string_buffer(buf_size)
     out_slice = _BloodSlice(ctypes.cast(out_buf, ctypes.c_void_p), buf_size)
     written = int(native.rrule_expand(rule_slice, dt_slice, max_count, out_slice))
     if written < 0:
         msg = _ERROR_MESSAGES.get(written, f"blood-rrule error {written}")
         raise RRuleError(msg)
+    if written > buf_size:
+        raise RRuleError(f"native library returned invalid byte count: {written} > {buf_size}")
     if written == 0:
         return []
-    return out_buf.raw[:written].decode("ascii").splitlines()
+    try:
+        text = out_buf.raw[:written].decode("ascii", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise RRuleError("native library returned non-ASCII output") from exc
+    return text.splitlines()

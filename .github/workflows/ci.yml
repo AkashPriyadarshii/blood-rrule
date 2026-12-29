@@ -10,6 +10,34 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax
+        run: python3 -m py_compile python/blood_rrule/__init__.py tests/test_python_api.py
+
+      - name: Run offline Python tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Check JS syntax
+        run: node --check npm/index.mjs
+
+      - name: Lint workflow with actionlint
+        run: |
+          if ! command -v actionlint >/dev/null 2>&1; then
+            curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- latest /usr/local/bin
+          fi
+          actionlint .github/workflows/ci.yml
+
   build-and-test:
     strategy:
       fail-fast: false
@@ -20,19 +48,47 @@ jobs:
           - os: macos-latest
             lib_name: librrule.dylib
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: AkashPriyadarshii/setup-blood@v0.1.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - uses: AkashPriyadarshii/setup-blood@09ba19e4dc30781f131f4a7201eb8b51a6a42633 # v0.1.1
+        with:
+          version: "0.0.26"
 
       - name: Build native cdylib and C header
         run: blood build rrule --release --emit cdylib --emit-header rrule.h -o ${{ matrix.lib_name }}
+
+      - name: Ensure wasm-ld (lld) is available
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if ! command -v wasm-ld >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          command -v wasm-ld
 
       - name: Build WASM cdylib
         if: matrix.os == 'ubuntu-latest'
         run: blood build rrule --release --target wasm32-unknown-unknown --emit cdylib -o rrule.wasm
 
-      - name: Run Python tests
+      - name: Run Python tests against native library
         env:
           BLOOD_RRULE_LIB: ${{ github.workspace }}/${{ matrix.lib_name }}
         run: python3 -m unittest discover -s tests -v
+
+      - name: Upload native and WASM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: blood-rrule-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            rrule.h
+            ${{ matrix.lib_name }}
+            rrule.wasm

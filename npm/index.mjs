@@ -1,31 +1,80 @@
 // Minimal zero-dependency WebAssembly loader for blood-rrule.
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const I32_MAX = 2147483647;
 
 /**
- * Instantiate the compiled blood-rrule WASM module from bytes or a URL/Response.
+ * Instantiate the compiled blood-rrule WASM module from bytes or a Response.
+ * Requires the module to export `memory`, `blood_alloc`, `blood_free`,
+ * `rrule_validate`, and `rrule_expand` so guest linear memory is never clobbered.
+ *
  * @param {BufferSource | Response | Promise<Response>} source
  */
 export async function loadRrule(source) {
   let result;
   if (typeof WebAssembly.instantiateStreaming === "function" && source instanceof Response) {
+    if (!source.ok) {
+      throw new Error(`Failed to fetch blood-rrule WASM: HTTP ${source.status} ${source.statusText}`);
+    }
     result = await WebAssembly.instantiateStreaming(source, {});
   } else {
     const resolved = await source;
-    const bytes =
-      resolved instanceof Response
-        ? await resolved.arrayBuffer()
-        : resolved;
+    let bytes;
+    if (resolved instanceof Response) {
+      if (!resolved.ok) {
+        throw new Error(`Failed to fetch blood-rrule WASM: HTTP ${resolved.status} ${resolved.statusText}`);
+      }
+      bytes = await resolved.arrayBuffer();
+    } else {
+      bytes = resolved;
+    }
     result = await WebAssembly.instantiate(bytes, {});
   }
 
-  const { memory, rrule_validate, rrule_expand } = result.instance.exports;
+  const { memory, blood_alloc, blood_free, rrule_validate, rrule_expand } = result.instance.exports;
+  if (!(memory instanceof WebAssembly.Memory)) {
+    throw new Error("blood-rrule WASM module must export linear `memory`");
+  }
+  if (typeof rrule_validate !== "function" || typeof rrule_expand !== "function") {
+    throw new Error("blood-rrule WASM module must export `rrule_validate` and `rrule_expand`");
+  }
+  if (typeof blood_alloc !== "function" || typeof blood_free !== "function") {
+    throw new Error(
+      "blood-rrule WASM module must export `blood_alloc` and `blood_free` " +
+        "(refusing to write at linear memory offset 0 to avoid corrupting guest memory)"
+    );
+  }
 
-  function writeBytes(target, offset) {
+  function allocAndWrite(bytes) {
+    const size = bytes.length > 0 ? bytes.length : 1;
+    const ptr = blood_alloc(size);
+    if (!Number.isInteger(ptr) || ptr <= 0) {
+      throw new Error(`blood_alloc(${size}) returned invalid pointer: ${ptr}`);
+    }
+    if (ptr + bytes.length > memory.buffer.byteLength) {
+      blood_free(ptr, size);
+      throw new RangeError(
+        `Allocated region [${ptr}, ${ptr + bytes.length}) exceeds WASM memory (${memory.buffer.byteLength} bytes)`
+      );
+    }
     const view = new Uint8Array(memory.buffer);
-    view.set(target, offset);
-    return target.length;
+    view.set(bytes, ptr);
+    return { ptr, size, len: bytes.length };
+  }
+
+  function allocBuffer(size) {
+    const ptr = blood_alloc(size);
+    if (!Number.isInteger(ptr) || ptr <= 0) {
+      throw new Error(`blood_alloc(${size}) returned invalid pointer: ${ptr}`);
+    }
+    if (ptr + size > memory.buffer.byteLength) {
+      blood_free(ptr, size);
+      throw new RangeError(
+        `Allocated buffer [${ptr}, ${ptr + size}) exceeds WASM memory (${memory.buffer.byteLength} bytes)`
+      );
+    }
+    return ptr;
   }
 
   return {
@@ -35,9 +84,16 @@ export async function loadRrule(source) {
      * @returns {boolean}
      */
     validate(rule) {
-      const bytes = encoder.encode(rule);
-      const len = writeBytes(bytes, 0);
-      return rrule_validate(0, len) === 0;
+      if (typeof rule !== "string") {
+        throw new TypeError("rule must be a string");
+      }
+      const ruleBytes = encoder.encode(rule);
+      const ruleAlloc = allocAndWrite(ruleBytes);
+      try {
+        return rrule_validate(ruleAlloc.ptr, ruleAlloc.len) === 0;
+      } finally {
+        blood_free(ruleAlloc.ptr, ruleAlloc.size);
+      }
     },
 
     /**
@@ -49,30 +105,59 @@ export async function loadRrule(source) {
      * @returns {string[]}
      */
     expand(rule, dtstart, maxCount = 100, bufSize = 16384) {
-      const ruleBytes = encoder.encode(rule);
-      const dtBytes = encoder.encode(dtstart);
-      const rulePtr = 0;
-      const dtPtr = rulePtr + ruleBytes.length;
-      const outPtr = dtPtr + dtBytes.length;
-      writeBytes(ruleBytes, rulePtr);
-      writeBytes(dtBytes, dtPtr);
-      const written = rrule_expand(
-        rulePtr,
-        ruleBytes.length,
-        dtPtr,
-        dtBytes.length,
-        maxCount,
-        outPtr,
-        bufSize
-      );
-      if (written < 0) {
-        throw new Error(`blood-rrule error code: ${written}`);
+      if (typeof rule !== "string") {
+        throw new TypeError("rule must be a string");
       }
-      if (written === 0) {
-        return [];
+      if (typeof dtstart !== "string") {
+        throw new TypeError("dtstart must be a string");
       }
-      const out = new Uint8Array(memory.buffer, outPtr, written);
-      return decoder.decode(out).split("\n");
+      if (!Number.isInteger(maxCount) || maxCount <= 0 || maxCount > I32_MAX) {
+        throw new RangeError("maxCount must be an integer between 1 and 2147483647");
+      }
+      if (!Number.isInteger(bufSize) || bufSize <= 0 || bufSize > I32_MAX) {
+        throw new RangeError("bufSize must be an integer between 1 and 2147483647");
+      }
+
+      const ruleAlloc = allocAndWrite(encoder.encode(rule));
+      let dtAlloc = null;
+      let outPtr = 0;
+      try {
+        dtAlloc = allocAndWrite(encoder.encode(dtstart));
+        outPtr = allocBuffer(bufSize);
+        const written = rrule_expand(
+          ruleAlloc.ptr,
+          ruleAlloc.len,
+          dtAlloc.ptr,
+          dtAlloc.len,
+          maxCount,
+          outPtr,
+          bufSize
+        );
+        if (written < 0) {
+          throw new Error(`blood-rrule error code: ${written}`);
+        }
+        if (written > bufSize) {
+          throw new RangeError(`rrule_expand reported invalid byte count: ${written} > ${bufSize}`);
+        }
+        if (written === 0) {
+          return [];
+        }
+        if (outPtr + written > memory.buffer.byteLength) {
+          throw new RangeError(
+            `Output slice [${outPtr}, ${outPtr + written}) exceeds WASM memory (${memory.buffer.byteLength} bytes)`
+          );
+        }
+        const out = new Uint8Array(memory.buffer, outPtr, written);
+        return decoder.decode(out).split("\n");
+      } finally {
+        if (outPtr > 0) {
+          blood_free(outPtr, bufSize);
+        }
+        if (dtAlloc !== null) {
+          blood_free(dtAlloc.ptr, dtAlloc.size);
+        }
+        blood_free(ruleAlloc.ptr, ruleAlloc.size);
+      }
     },
   };
 }

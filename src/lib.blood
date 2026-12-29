@@ -1,6 +1,9 @@
+namespace rrule
+
 // Pure Blood RFC 5545 recurrence rule (RRULE) engine.
 // Supports FREQ (DAILY, WEEKLY, MONTHLY, YEARLY), INTERVAL, COUNT, UNTIL,
-// BYDAY (optional ordinal), BYMONTHDAY, BYMONTH, and WKST.
+// BYDAY (with ordinals on MONTHLY/YEARLY), BYMONTHDAY (positive/negative),
+// BYMONTH, and WKST.
 // No external dependencies. Exported C-ABI functions are non-generic and infallible.
 
 pub const ERR_EMPTY: i32 = -1;
@@ -18,11 +21,25 @@ pub const ERR_UNKNOWN_PART: i32 = -12;
 pub const ERR_COUNT_AND_UNTIL: i32 = -13;
 pub const ERR_BAD_DTSTART: i32 = -14;
 pub const ERR_BUF_TOO_SMALL: i32 = -15;
+pub const ERR_DUP_PART: i32 = -16;
 
 pub const FREQ_DAILY: i32 = 1;
 pub const FREQ_WEEKLY: i32 = 2;
 pub const FREQ_MONTHLY: i32 = 3;
 pub const FREQ_YEARLY: i32 = 4;
+
+const PART_FREQ: i32 = 1;
+const PART_INTERVAL: i32 = 2;
+const PART_COUNT: i32 = 4;
+const PART_UNTIL: i32 = 8;
+const PART_BYDAY: i32 = 16;
+const PART_BYMONTHDAY: i32 = 32;
+const PART_BYMONTH: i32 = 64;
+const PART_WKST: i32 = 128;
+
+const MAX_YEAR: i32 = 9999;
+const MAX_STEPS: i32 = 10000;
+const MAX_BYDAY_ORDS: i32 = 8;
 
 @derive(Copy)
 pub struct DateTime {
@@ -46,10 +63,23 @@ pub struct RuleState {
     pub until: DateTime,
     pub wkst: i32,
     pub byday_mask: i32,
+    pub byday_ord_count: i32,
+    pub byday_ord0: i32,
+    pub byday_ord1: i32,
+    pub byday_ord2: i32,
+    pub byday_ord3: i32,
+    pub byday_ord4: i32,
+    pub byday_ord5: i32,
+    pub byday_ord6: i32,
+    pub byday_ord7: i32,
     pub has_byday: bool,
+    pub has_byday_ordinal: bool,
+    pub bymonthday_pos_mask: i32,
+    pub bymonthday_neg_mask: i32,
     pub has_bymonthday: bool,
     pub bymonth_mask: i32,
     pub has_bymonth: bool,
+    pub seen_parts: i32,
 }
 
 fn empty_datetime() -> DateTime {
@@ -75,11 +105,58 @@ fn default_rule() -> RuleState {
         until: empty_datetime(),
         wkst: 0, // MO
         byday_mask: 0,
+        byday_ord_count: 0,
+        byday_ord0: 0,
+        byday_ord1: 0,
+        byday_ord2: 0,
+        byday_ord3: 0,
+        byday_ord4: 0,
+        byday_ord5: 0,
+        byday_ord6: 0,
+        byday_ord7: 0,
         has_byday: false,
+        has_byday_ordinal: false,
+        bymonthday_pos_mask: 0,
+        bymonthday_neg_mask: 0,
         has_bymonthday: false,
         bymonth_mask: 0,
         has_bymonth: false,
+        seen_parts: 0,
     }
+}
+
+fn pack_byday_ord(ord: i32, wd: i32) -> i32 {
+    (ord + 54) * 8 + wd
+}
+
+fn unpack_byday_ord(packed: i32) -> i32 {
+    (packed / 8) - 54
+}
+
+fn unpack_byday_wd(packed: i32) -> i32 {
+    packed % 8
+}
+
+fn get_byday_ord_slot(rule: RuleState, idx: i32) -> i32 {
+    if idx == 0 { return rule.byday_ord0; }
+    if idx == 1 { return rule.byday_ord1; }
+    if idx == 2 { return rule.byday_ord2; }
+    if idx == 3 { return rule.byday_ord3; }
+    if idx == 4 { return rule.byday_ord4; }
+    if idx == 5 { return rule.byday_ord5; }
+    if idx == 6 { return rule.byday_ord6; }
+    rule.byday_ord7
+}
+
+fn set_byday_ord_slot(rule: RuleState, idx: i32, packed: i32) -> RuleState {
+    if idx == 0 { return RuleState { byday_ord0: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 1 { return RuleState { byday_ord1: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 2 { return RuleState { byday_ord2: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 3 { return RuleState { byday_ord3: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 4 { return RuleState { byday_ord4: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 5 { return RuleState { byday_ord5: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    if idx == 6 { return RuleState { byday_ord6: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }; }
+    RuleState { byday_ord7: packed, byday_ord_count: idx + 1, has_byday_ordinal: true, ..rule }
 }
 
 fn is_digit(b: u8) -> bool {
@@ -95,48 +172,46 @@ fn slice_eq(buf: [u8], start: usize, end: usize, lit: [u8]) -> bool {
     if seg_len != lit.len() {
         return false;
     }
-    slice_eq_at(buf, start, lit, 0)
-}
-
-fn slice_eq_at(buf: [u8], start: usize, lit: [u8], idx: usize) -> bool {
-    if idx >= lit.len() {
-        return true;
+    let idx: usize = 0;
+    while idx < lit.len() {
+        if buf[start + idx] != lit[idx] {
+            return false;
+        }
+        idx = idx + 1;
     }
-    if buf[start + idx] != lit[idx] {
-        return false;
-    }
-    slice_eq_at(buf, start, lit, idx + 1)
+    true
 }
 
 fn find_byte(buf: [u8], start: usize, end: usize, target: u8) -> i32 {
-    if start >= end {
-        return -1;
+    let pos = start;
+    while pos < end {
+        if buf[pos] == target {
+            return pos as i32;
+        }
+        pos = pos + 1;
     }
-    if buf[start] == target {
-        return start as i32;
-    }
-    find_byte(buf, start + 1, end, target)
-}
-
-fn parse_uint_rec(buf: [u8], pos: usize, end: usize, acc: i32) -> i32 {
-    if pos >= end {
-        return acc;
-    }
-    let b = buf[pos];
-    if !is_digit(b) {
-        return -1;
-    }
-    if acc > 200000000 {
-        return -1;
-    }
-    parse_uint_rec(buf, pos + 1, end, acc * 10 + digit_val(b))
+    -1
 }
 
 fn parse_uint(buf: [u8], start: usize, end: usize) -> i32 {
     if start >= end {
         return -1;
     }
-    parse_uint_rec(buf, start, end, 0)
+    let pos = start;
+    let acc: i32 = 0;
+    while pos < end {
+        let b = buf[pos];
+        if !is_digit(b) {
+            return -1;
+        }
+        let d = digit_val(b);
+        if acc > (2147483647 - d) / 10 {
+            return -1;
+        }
+        acc = acc * 10 + d;
+        pos = pos + 1;
+    }
+    acc
 }
 
 fn parse_signed_int(buf: [u8], start: usize, end: usize) -> (bool, i32) {
@@ -185,6 +260,10 @@ fn days_in_month(year: i32, month: i32) -> i32 {
     }
 }
 
+fn days_in_year(year: i32) -> i32 {
+    if is_leap_year(year) { 366 } else { 365 }
+}
+
 // Returns 0=MO, 1=TU, 2=WE, 3=TH, 4=FR, 5=SA, 6=SU, or -1 if invalid.
 fn parse_weekday_code(buf: [u8], start: usize, end: usize) -> i32 {
     if end - start != 2 {
@@ -218,7 +297,7 @@ fn parse_datetime(buf: [u8], start: usize, end: usize) -> (bool, DateTime) {
     let year = parse_uint(buf, start, start + 4);
     let month = parse_uint(buf, start + 4, start + 6);
     let day = parse_uint(buf, start + 6, start + 8);
-    if year < 1 || month < 1 || month > 12 {
+    if year < 1 || year > MAX_YEAR || month < 1 || month > 12 {
         return (false, empty_datetime());
     }
     let dim = days_in_month(year, month);
@@ -266,73 +345,110 @@ fn parse_datetime(buf: [u8], start: usize, end: usize) -> (bool, DateTime) {
     })
 }
 
-fn validate_byday_item(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+fn validate_byday_item(buf: [u8], start: usize, end: usize) -> (bool, i32, i32) {
     let n = end - start;
     if n < 2 {
-        return (false, 0);
+        return (false, 0, 0);
     }
     let wd = parse_weekday_code(buf, end - 2, end);
     if wd < 0 {
-        return (false, 0);
+        return (false, 0, 0);
     }
     if n == 2 {
-        return (true, wd);
+        return (true, 0, wd);
     }
     let (ok, ord) = parse_signed_int(buf, start, end - 2);
     if !ok || ord == 0 || ord < -53 || ord > 53 {
+        return (false, 0, 0);
+    }
+    (true, ord, wd)
+}
+
+fn parse_byday_list(buf: [u8], start: usize, end: usize, state: RuleState) -> (bool, RuleState) {
+    let pos = start;
+    let cur = state;
+    if pos >= end {
+        return (false, cur);
+    }
+    while pos < end {
+        let comma = find_byte(buf, pos, end, 44); // ','
+        let seg_end = if comma < 0 { end } else { comma as usize };
+        let (ok, ord, wd) = validate_byday_item(buf, pos, seg_end);
+        if !ok {
+            return (false, cur);
+        }
+        if ord == 0 {
+            cur = RuleState { byday_mask: cur.byday_mask | (1 << wd), ..cur };
+        } else {
+            if cur.byday_ord_count >= MAX_BYDAY_ORDS {
+                return (false, cur);
+            }
+            cur = set_byday_ord_slot(cur, cur.byday_ord_count, pack_byday_ord(ord, wd));
+        }
+        if comma < 0 {
+            return (true, RuleState { has_byday: true, ..cur });
+        }
+        pos = seg_end + 1;
+        if pos >= end {
+            return (false, cur);
+        }
+    }
+    (false, cur)
+}
+
+fn parse_bymonthday_list(buf: [u8], start: usize, end: usize) -> (bool, i32, i32) {
+    let pos = start;
+    let pos_mask: i32 = 0;
+    let neg_mask: i32 = 0;
+    if pos >= end {
+        return (false, 0, 0);
+    }
+    while pos < end {
+        let comma = find_byte(buf, pos, end, 44);
+        let seg_end = if comma < 0 { end } else { comma as usize };
+        let (ok, val) = parse_signed_int(buf, pos, seg_end);
+        if !ok || val == 0 || val < -31 || val > 31 {
+            return (false, 0, 0);
+        }
+        if val > 0 {
+            pos_mask = pos_mask | (1 << (val - 1));
+        } else {
+            neg_mask = neg_mask | (1 << ((0 - val) - 1));
+        }
+        if comma < 0 {
+            return (true, pos_mask, neg_mask);
+        }
+        pos = seg_end + 1;
+        if pos >= end {
+            return (false, 0, 0);
+        }
+    }
+    (false, 0, 0)
+}
+
+fn parse_bymonth_list(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+    let pos = start;
+    let mask: i32 = 0;
+    if pos >= end {
         return (false, 0);
     }
-    (true, wd)
-}
-
-fn parse_byday_list(buf: [u8], pos: usize, end: usize, mask: i32) -> (bool, i32) {
-    if pos >= end {
-        return (false, mask);
+    while pos < end {
+        let comma = find_byte(buf, pos, end, 44);
+        let seg_end = if comma < 0 { end } else { comma as usize };
+        let val = parse_uint(buf, pos, seg_end);
+        if val < 1 || val > 12 {
+            return (false, 0);
+        }
+        mask = mask | (1 << val);
+        if comma < 0 {
+            return (true, mask);
+        }
+        pos = seg_end + 1;
+        if pos >= end {
+            return (false, 0);
+        }
     }
-    let comma = find_byte(buf, pos, end, 44); // ','
-    let seg_end = if comma < 0 { end } else { comma as usize };
-    let (ok, wd) = validate_byday_item(buf, pos, seg_end);
-    if !ok {
-        return (false, mask);
-    }
-    let next_mask = mask | (1 << wd);
-    if comma < 0 {
-        return (true, next_mask);
-    }
-    parse_byday_list(buf, seg_end + 1, end, next_mask)
-}
-
-fn parse_bymonthday_list(buf: [u8], pos: usize, end: usize) -> bool {
-    if pos >= end {
-        return false;
-    }
-    let comma = find_byte(buf, pos, end, 44);
-    let seg_end = if comma < 0 { end } else { comma as usize };
-    let (ok, val) = parse_signed_int(buf, pos, seg_end);
-    if !ok || val == 0 || val < -31 || val > 31 {
-        return false;
-    }
-    if comma < 0 {
-        return true;
-    }
-    parse_bymonthday_list(buf, seg_end + 1, end)
-}
-
-fn parse_bymonth_list(buf: [u8], pos: usize, end: usize, mask: i32) -> (bool, i32) {
-    if pos >= end {
-        return (false, mask);
-    }
-    let comma = find_byte(buf, pos, end, 44);
-    let seg_end = if comma < 0 { end } else { comma as usize };
-    let val = parse_uint(buf, pos, seg_end);
-    if val < 1 || val > 12 {
-        return (false, mask);
-    }
-    let next_mask = mask | (1 << val);
-    if comma < 0 {
-        return (true, next_mask);
-    }
-    parse_bymonth_list(buf, seg_end + 1, end, next_mask)
+    (false, 0)
 }
 
 fn apply_part(
@@ -344,88 +460,97 @@ fn apply_part(
     state: RuleState,
 ) -> (i32, RuleState) {
     if slice_eq(buf, key_start, key_end, b"FREQ") {
+        if (state.seen_parts & PART_FREQ) != 0 {
+            return (ERR_DUP_PART, state);
+        }
         let f = parse_freq(buf, val_start, val_end);
         if f == 0 {
             return (ERR_BAD_FREQ, state);
         }
-        return (0, RuleState { freq: f, ..state });
+        return (0, RuleState { freq: f, seen_parts: state.seen_parts | PART_FREQ, ..state });
     }
     if slice_eq(buf, key_start, key_end, b"INTERVAL") {
+        if (state.seen_parts & PART_INTERVAL) != 0 {
+            return (ERR_DUP_PART, state);
+        }
         let v = parse_uint(buf, val_start, val_end);
         if v <= 0 {
             return (ERR_BAD_INTERVAL, state);
         }
-        return (0, RuleState { interval: v, ..state });
+        return (0, RuleState { interval: v, seen_parts: state.seen_parts | PART_INTERVAL, ..state });
     }
     if slice_eq(buf, key_start, key_end, b"COUNT") {
+        if (state.seen_parts & PART_COUNT) != 0 {
+            return (ERR_DUP_PART, state);
+        }
         let v = parse_uint(buf, val_start, val_end);
         if v <= 0 {
             return (ERR_BAD_COUNT, state);
         }
-        return (0, RuleState { has_count: true, count: v, ..state });
+        return (0, RuleState { has_count: true, count: v, seen_parts: state.seen_parts | PART_COUNT, ..state });
     }
     if slice_eq(buf, key_start, key_end, b"UNTIL") {
+        if (state.seen_parts & PART_UNTIL) != 0 {
+            return (ERR_DUP_PART, state);
+        }
         let (ok, dt) = parse_datetime(buf, val_start, val_end);
         if !ok {
             return (ERR_BAD_UNTIL, state);
         }
-        return (0, RuleState { has_until: true, until: dt, ..state });
+        return (0, RuleState { has_until: true, until: dt, seen_parts: state.seen_parts | PART_UNTIL, ..state });
     }
     if slice_eq(buf, key_start, key_end, b"BYDAY") {
-        let (ok, mask) = parse_byday_list(buf, val_start, val_end, 0);
+        if (state.seen_parts & PART_BYDAY) != 0 {
+            return (ERR_DUP_PART, state);
+        }
+        let (ok, next_state) = parse_byday_list(buf, val_start, val_end, state);
         if !ok {
             return (ERR_BAD_BYDAY, state);
         }
-        return (0, RuleState { has_byday: true, byday_mask: mask, ..state });
+        return (0, RuleState { seen_parts: next_state.seen_parts | PART_BYDAY, ..next_state });
     }
     if slice_eq(buf, key_start, key_end, b"BYMONTHDAY") {
-        if !parse_bymonthday_list(buf, val_start, val_end) {
+        if (state.seen_parts & PART_BYMONTHDAY) != 0 {
+            return (ERR_DUP_PART, state);
+        }
+        let (ok, pos_mask, neg_mask) = parse_bymonthday_list(buf, val_start, val_end);
+        if !ok {
             return (ERR_BAD_BYMONTHDAY, state);
         }
-        return (0, RuleState { has_bymonthday: true, ..state });
+        return (0, RuleState {
+            has_bymonthday: true,
+            bymonthday_pos_mask: pos_mask,
+            bymonthday_neg_mask: neg_mask,
+            seen_parts: state.seen_parts | PART_BYMONTHDAY,
+            ..state
+        });
     }
     if slice_eq(buf, key_start, key_end, b"BYMONTH") {
-        let (ok, mask) = parse_bymonth_list(buf, val_start, val_end, 0);
+        if (state.seen_parts & PART_BYMONTH) != 0 {
+            return (ERR_DUP_PART, state);
+        }
+        let (ok, mask) = parse_bymonth_list(buf, val_start, val_end);
         if !ok {
             return (ERR_BAD_BYMONTH, state);
         }
-        return (0, RuleState { has_bymonth: true, bymonth_mask: mask, ..state });
+        return (0, RuleState {
+            has_bymonth: true,
+            bymonth_mask: mask,
+            seen_parts: state.seen_parts | PART_BYMONTH,
+            ..state
+        });
     }
     if slice_eq(buf, key_start, key_end, b"WKST") {
+        if (state.seen_parts & PART_WKST) != 0 {
+            return (ERR_DUP_PART, state);
+        }
         let wd = parse_weekday_code(buf, val_start, val_end);
         if wd < 0 {
             return (ERR_BAD_WKST, state);
         }
-        return (0, RuleState { wkst: wd, ..state });
+        return (0, RuleState { wkst: wd, seen_parts: state.seen_parts | PART_WKST, ..state });
     }
     (ERR_UNKNOWN_PART, state)
-}
-
-fn parse_rule_rec(buf: [u8], pos: usize, end: usize, state: RuleState) -> (i32, RuleState) {
-    if pos >= end {
-        return (0, state);
-    }
-    let semi = find_byte(buf, pos, end, 59); // ';'
-    let seg_end = if semi < 0 { end } else { semi as usize };
-    let eq = find_byte(buf, pos, seg_end, 61); // '='
-    if eq < 0 || eq as usize == pos || (eq as usize) + 1 >= seg_end {
-        return (ERR_BAD_SYNTAX, state);
-    }
-    let (err, next_state) = apply_part(
-        buf,
-        pos,
-        eq as usize,
-        (eq as usize) + 1,
-        seg_end,
-        state,
-    );
-    if err != 0 {
-        return (err, next_state);
-    }
-    if semi < 0 {
-        return (0, next_state);
-    }
-    parse_rule_rec(buf, seg_end + 1, end, next_state)
 }
 
 fn strip_rrule_prefix(buf: [u8]) -> usize {
@@ -437,19 +562,49 @@ fn strip_rrule_prefix(buf: [u8]) -> usize {
 }
 
 fn parse_rule(buf: [u8]) -> (i32, RuleState) {
-    let start = strip_rrule_prefix(buf);
-    if start >= buf.len() {
+    let pos = strip_rrule_prefix(buf);
+    let end = buf.len();
+    if pos >= end {
         return (ERR_EMPTY, default_rule());
     }
-    let (err, state) = parse_rule_rec(buf, start, buf.len(), default_rule());
-    if err != 0 {
-        return (err, state);
+    let state = default_rule();
+    while pos < end {
+        let semi = find_byte(buf, pos, end, 59); // ';'
+        let seg_end = if semi < 0 { end } else { semi as usize };
+        let eq = find_byte(buf, pos, seg_end, 61); // '='
+        if eq < 0 || eq as usize == pos || (eq as usize) + 1 >= seg_end {
+            return (ERR_BAD_SYNTAX, state);
+        }
+        let (err, next_state) = apply_part(
+            buf,
+            pos,
+            eq as usize,
+            (eq as usize) + 1,
+            seg_end,
+            state,
+        );
+        if err != 0 {
+            return (err, next_state);
+        }
+        state = next_state;
+        if semi < 0 {
+            pos = end;
+        } else {
+            pos = seg_end + 1;
+            if pos >= end {
+                return (ERR_BAD_SYNTAX, state);
+            }
+        }
     }
     if state.freq == 0 {
         return (ERR_MISSING_FREQ, state);
     }
     if state.has_count && state.has_until {
         return (ERR_COUNT_AND_UNTIL, state);
+    }
+    // RFC 5545 3.3.10: BYDAY ordinals MUST NOT be specified with DAILY or WEEKLY.
+    if state.has_byday_ordinal && (state.freq == FREQ_DAILY || state.freq == FREQ_WEEKLY) {
+        return (ERR_BAD_BYDAY, state);
     }
     (0, state)
 }
@@ -465,11 +620,29 @@ fn days_from_civil(year: i32, month: i32, day: i32) -> i32 {
     era * 146097 + doe - 719468
 }
 
+// Convert days since 1970-01-01 to civil (year, month, day) (Howard Hinnant's algorithm).
+fn civil_from_days(z: i32) -> (i32, i32, i32) {
+    let zz = z + 719468;
+    let era = if zz >= 0 { zz / 146097 } else { (zz - 146096) / 146097 };
+    let doe = zz - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yy = if m <= 2 { y + 1 } else { y };
+    (yy, m, d)
+}
+
 // 0=MO, 1=TU, 2=WE, 3=TH, 4=FR, 5=SA, 6=SU (1970-01-01 was Thursday = 3).
-fn weekday_of(year: i32, month: i32, day: i32) -> i32 {
-    let d = days_from_civil(year, month, day);
+fn weekday_of_days(d: i32) -> i32 {
     let r = (d + 3) % 7;
     if r < 0 { r + 7 } else { r }
+}
+
+fn weekday_of(year: i32, month: i32, day: i32) -> i32 {
+    weekday_of_days(days_from_civil(year, month, day))
 }
 
 fn dt_le(a: DateTime, b: DateTime) -> bool {
@@ -481,55 +654,91 @@ fn dt_le(a: DateTime, b: DateTime) -> bool {
     a.second <= b.second
 }
 
-fn advance_days(dt: DateTime, delta: i32) -> DateTime {
-    if delta <= 0 {
-        return dt;
+fn make_candidate(start_dt: DateTime, year: i32, month: i32, day: i32) -> DateTime {
+    DateTime {
+        year: year,
+        month: month,
+        day: day,
+        hour: start_dt.hour,
+        minute: start_dt.minute,
+        second: start_dt.second,
+        is_utc: start_dt.is_utc,
+        has_time: start_dt.has_time,
     }
-    let dim = days_in_month(dt.year, dt.month);
-    if dt.day + 1 <= dim {
-        return advance_days(DateTime { day: dt.day + 1, ..dt }, delta - 1);
-    }
-    if dt.month < 12 {
-        return advance_days(DateTime { month: dt.month + 1, day: 1, ..dt }, delta - 1);
-    }
-    advance_days(DateTime { year: dt.year + 1, month: 1, day: 1, ..dt }, delta - 1)
 }
 
-fn advance_months(dt: DateTime, delta: i32) -> DateTime {
-    let total = (dt.year * 12 + (dt.month - 1)) + delta;
-    let ny = total / 12;
-    let nm = (total % 12) + 1;
-    let dim = days_in_month(ny, nm);
-    let nd = if dt.day > dim { dim } else { dt.day };
-    DateTime { year: ny, month: nm, day: nd, ..dt }
+fn matches_bymonth(month: i32, rule: RuleState) -> bool {
+    if !rule.has_bymonth {
+        return true;
+    }
+    (rule.bymonth_mask & (1 << month)) != 0
 }
 
-fn advance_step(dt: DateTime, rule: RuleState) -> DateTime {
-    if rule.freq == FREQ_DAILY {
-        return advance_days(dt, rule.interval);
+fn matches_bymonthday(day: i32, dim: i32, rule: RuleState) -> bool {
+    if !rule.has_bymonthday {
+        return true;
     }
-    if rule.freq == FREQ_WEEKLY {
-        return advance_days(dt, rule.interval * 7);
+    if (rule.bymonthday_pos_mask & (1 << (day - 1))) != 0 {
+        return true;
     }
-    if rule.freq == FREQ_MONTHLY {
-        return advance_months(dt, rule.interval);
-    }
-    advance_months(dt, rule.interval * 12)
+    let neg_day = dim - day + 1;
+    (rule.bymonthday_neg_mask & (1 << (neg_day - 1))) != 0
 }
 
-fn matches_filters(dt: DateTime, rule: RuleState) -> bool {
-    if rule.has_bymonth {
-        if (rule.bymonth_mask & (1 << dt.month)) == 0 {
-            return false;
+fn matches_byday_simple(wd: i32, rule: RuleState) -> bool {
+    (rule.byday_mask & (1 << wd)) != 0
+}
+
+fn matches_byday_in_month(year: i32, month: i32, day: i32, dim: i32, rule: RuleState) -> bool {
+    if !rule.has_byday {
+        return true;
+    }
+    let wd = weekday_of(year, month, day);
+    if matches_byday_simple(wd, rule) {
+        return true;
+    }
+    let pos_ord = ((day - 1) / 7) + 1;
+    let neg_ord = 0 - (((dim - day) / 7) + 1);
+    let i: i32 = 0;
+    while i < rule.byday_ord_count {
+        let packed = get_byday_ord_slot(rule, i);
+        let target_wd = unpack_byday_wd(packed);
+        let target_ord = unpack_byday_ord(packed);
+        if target_wd == wd && (target_ord == pos_ord || target_ord == neg_ord) {
+            return true;
         }
+        i = i + 1;
     }
-    if rule.has_byday {
-        let wd = weekday_of(dt.year, dt.month, dt.day);
-        if (rule.byday_mask & (1 << wd)) == 0 {
-            return false;
+    false
+}
+
+fn day_of_year(year: i32, month: i32, day: i32) -> i32 {
+    days_from_civil(year, month, day) - days_from_civil(year, 1, 1) + 1
+}
+
+fn matches_byday_in_year(year: i32, month: i32, day: i32, rule: RuleState) -> bool {
+    if !rule.has_byday {
+        return true;
+    }
+    let wd = weekday_of(year, month, day);
+    if matches_byday_simple(wd, rule) {
+        return true;
+    }
+    let doy = day_of_year(year, month, day);
+    let diy = days_in_year(year);
+    let pos_ord = ((doy - 1) / 7) + 1;
+    let neg_ord = 0 - (((diy - doy) / 7) + 1);
+    let i: i32 = 0;
+    while i < rule.byday_ord_count {
+        let packed = get_byday_ord_slot(rule, i);
+        let target_wd = unpack_byday_wd(packed);
+        let target_ord = unpack_byday_ord(packed);
+        if target_wd == wd && (target_ord == pos_ord || target_ord == neg_ord) {
+            return true;
         }
+        i = i + 1;
     }
-    true
+    false
 }
 
 fn write_digits2(mut out: [u8], pos: usize, v: i32) -> usize {
@@ -555,16 +764,16 @@ fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
     if pos + needed > out.len() {
         return ERR_BUF_TOO_SMALL;
     }
-    let p1 = write_digits4(out, pos, dt.year);
-    let p2 = write_digits2(out, p1, dt.month);
-    let p3 = write_digits2(out, p2, dt.day);
+    let p1 = write_digits4(mut out, pos, dt.year);
+    let p2 = write_digits2(mut out, p1, dt.month);
+    let p3 = write_digits2(mut out, p2, dt.day);
     if !dt.has_time {
         return p3 as i32;
     }
     out[p3] = 84; // 'T'
-    let p4 = write_digits2(out, p3 + 1, dt.hour);
-    let p5 = write_digits2(out, p4, dt.minute);
-    let p6 = write_digits2(out, p5, dt.second);
+    let p4 = write_digits2(mut out, p3 + 1, dt.hour);
+    let p5 = write_digits2(mut out, p4, dt.minute);
+    let p6 = write_digits2(mut out, p5, dt.second);
     if dt.is_utc {
         out[p6] = 90; // 'Z'
         return (p6 + 1) as i32;
@@ -572,39 +781,270 @@ fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
     p6 as i32
 }
 
-fn expand_rec(
-    cur: DateTime,
-    rule: RuleState,
-    limit: i32,
+fn emit_candidate(
+    cand: DateTime,
     emitted: i32,
-    steps: i32,
     mut out: [u8],
     pos: usize,
-) -> i32 {
-    if emitted >= limit || steps >= 10000 {
-        return pos as i32;
-    }
-    if rule.has_until && !dt_le(cur, rule.until) {
-        return pos as i32;
-    }
-    let next_dt = advance_step(cur, rule);
-    if !matches_filters(cur, rule) {
-        return expand_rec(next_dt, rule, limit, emitted, steps + 1, out, pos);
-    }
+) -> (i32, i32) {
     let sep_pos = if emitted > 0 {
         if pos >= out.len() {
-            return ERR_BUF_TOO_SMALL;
+            return (ERR_BUF_TOO_SMALL, emitted);
         }
         out[pos] = 10; // '\n'
         pos + 1
     } else {
         pos
     };
-    let after = write_datetime(out, sep_pos, cur);
+    let after = write_datetime(mut out, sep_pos, cand);
     if after < 0 {
-        return after;
+        return (after, emitted);
     }
-    expand_rec(next_dt, rule, limit, emitted + 1, steps + 1, out, after as usize)
+    (after, emitted + 1)
+}
+
+fn expand_daily(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
+    let start_days = days_from_civil(start_dt.year, start_dt.month, start_dt.day);
+    let max_days = days_from_civil(MAX_YEAR, 12, 31);
+    let cur_days = start_days;
+    let emitted: i32 = 0;
+    let steps: i32 = 0;
+    let pos: usize = 0;
+    while emitted < limit && steps < MAX_STEPS {
+        if cur_days > max_days {
+            return pos as i32;
+        }
+        let (y, m, d) = civil_from_days(cur_days);
+        let cand = make_candidate(start_dt, y, m, d);
+        if rule.has_until && !dt_le(cand, rule.until) {
+            return pos as i32;
+        }
+        let dim = days_in_month(y, m);
+        let wd = weekday_of_days(cur_days);
+        let ok = matches_bymonth(m, rule)
+            && matches_bymonthday(d, dim, rule)
+            && (!rule.has_byday || matches_byday_simple(wd, rule));
+        if ok {
+            let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+            if after < 0 {
+                return after;
+            }
+            pos = after as usize;
+            emitted = next_emitted;
+        }
+        if rule.interval > max_days - cur_days {
+            return pos as i32;
+        }
+        cur_days = cur_days + rule.interval;
+        steps = steps + 1;
+    }
+    pos as i32
+}
+
+fn expand_weekly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
+    let start_days = days_from_civil(start_dt.year, start_dt.month, start_dt.day);
+    let start_wd = weekday_of_days(start_days);
+    let offset_to_wkst = (start_wd - rule.wkst + 7) % 7;
+    let week_start = start_days - offset_to_wkst;
+    let max_days = days_from_civil(MAX_YEAR, 12, 31);
+    if rule.interval > 306783378 { // 2147483647 / 7
+        return 0;
+    }
+    let week_stride = rule.interval * 7;
+    let emitted: i32 = 0;
+    let steps: i32 = 0;
+    let pos: usize = 0;
+    while emitted < limit && steps < MAX_STEPS {
+        if week_start > max_days {
+            return pos as i32;
+        }
+        let d_off: i32 = 0;
+        while d_off < 7 && emitted < limit {
+            if d_off > max_days - week_start {
+                return pos as i32;
+            }
+            let cand_days = week_start + d_off;
+            if cand_days >= start_days {
+                let (y, m, d) = civil_from_days(cand_days);
+                if y > MAX_YEAR {
+                    return pos as i32;
+                }
+                let cand = make_candidate(start_dt, y, m, d);
+                if rule.has_until && !dt_le(cand, rule.until) {
+                    return pos as i32;
+                }
+                let wd = weekday_of_days(cand_days);
+                let day_ok = if rule.has_byday {
+                    matches_byday_simple(wd, rule)
+                } else {
+                    wd == start_wd
+                };
+                let dim = days_in_month(y, m);
+                if day_ok && matches_bymonth(m, rule) && matches_bymonthday(d, dim, rule) {
+                    let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+                    if after < 0 {
+                        return after;
+                    }
+                    pos = after as usize;
+                    emitted = next_emitted;
+                }
+            }
+            d_off = d_off + 1;
+        }
+        if week_stride > max_days - week_start {
+            return pos as i32;
+        }
+        week_start = week_start + week_stride;
+        steps = steps + 1;
+    }
+    pos as i32
+}
+
+fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
+    let start_days = days_from_civil(start_dt.year, start_dt.month, start_dt.day);
+    let anchor_day = start_dt.day;
+    let total_months = start_dt.year * 12 + (start_dt.month - 1);
+    let max_months = MAX_YEAR * 12 + 11;
+    let emitted: i32 = 0;
+    let steps: i32 = 0;
+    let pos: usize = 0;
+    while emitted < limit && steps < MAX_STEPS {
+        if total_months > max_months {
+            return pos as i32;
+        }
+        let y = total_months / 12;
+        let m = (total_months % 12) + 1;
+        if y > MAX_YEAR {
+            return pos as i32;
+        }
+        if matches_bymonth(m, rule) {
+            let dim = days_in_month(y, m);
+            if !rule.has_bymonthday && !rule.has_byday {
+                // Keep anchor_day fixed; skip months shorter than anchor_day (RFC 5545 3.3.10).
+                if anchor_day <= dim {
+                    let cand_days = days_from_civil(y, m, anchor_day);
+                    if cand_days >= start_days {
+                        let cand = make_candidate(start_dt, y, m, anchor_day);
+                        if rule.has_until && !dt_le(cand, rule.until) {
+                            return pos as i32;
+                        }
+                        let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+                        if after < 0 {
+                            return after;
+                        }
+                        pos = after as usize;
+                        emitted = next_emitted;
+                    }
+                }
+            } else {
+                let d: i32 = 1;
+                while d <= dim && emitted < limit {
+                    let cand_days = days_from_civil(y, m, d);
+                    if cand_days >= start_days {
+                        let cand = make_candidate(start_dt, y, m, d);
+                        if rule.has_until && !dt_le(cand, rule.until) {
+                            return pos as i32;
+                        }
+                        if matches_bymonthday(d, dim, rule)
+                            && matches_byday_in_month(y, m, d, dim, rule)
+                        {
+                            let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+                            if after < 0 {
+                                return after;
+                            }
+                            pos = after as usize;
+                            emitted = next_emitted;
+                        }
+                    }
+                    d = d + 1;
+                }
+            }
+        }
+        if rule.interval > max_months - total_months {
+            return pos as i32;
+        }
+        total_months = total_months + rule.interval;
+        steps = steps + 1;
+    }
+    pos as i32
+}
+
+fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
+    let start_days = days_from_civil(start_dt.year, start_dt.month, start_dt.day);
+    let anchor_month = start_dt.month;
+    let anchor_day = start_dt.day;
+    let y = start_dt.year;
+    let emitted: i32 = 0;
+    let steps: i32 = 0;
+    let pos: usize = 0;
+    while emitted < limit && steps < MAX_STEPS {
+        if y > MAX_YEAR {
+            return pos as i32;
+        }
+        let m: i32 = 1;
+        while m <= 12 && emitted < limit {
+            let month_selected = if rule.has_bymonth {
+                matches_bymonth(m, rule)
+            } else if rule.has_byday && !rule.has_bymonthday {
+                true
+            } else {
+                m == anchor_month
+            };
+            if month_selected {
+                let dim = days_in_month(y, m);
+                if !rule.has_bymonthday && !rule.has_byday {
+                    // Keep anchor_day fixed; omit non-leap years for Feb 29 (RFC 5545 3.3.10).
+                    if anchor_day <= dim {
+                        let cand_days = days_from_civil(y, m, anchor_day);
+                        if cand_days >= start_days {
+                            let cand = make_candidate(start_dt, y, m, anchor_day);
+                            if rule.has_until && !dt_le(cand, rule.until) {
+                                return pos as i32;
+                            }
+                            let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+                            if after < 0 {
+                                return after;
+                            }
+                            pos = after as usize;
+                            emitted = next_emitted;
+                        }
+                    }
+                } else {
+                    let d: i32 = 1;
+                    while d <= dim && emitted < limit {
+                        let cand_days = days_from_civil(y, m, d);
+                        if cand_days >= start_days {
+                            let cand = make_candidate(start_dt, y, m, d);
+                            if rule.has_until && !dt_le(cand, rule.until) {
+                                return pos as i32;
+                            }
+                            let day_ok = if rule.has_bymonth {
+                                matches_byday_in_month(y, m, d, dim, rule)
+                            } else {
+                                matches_byday_in_year(y, m, d, rule)
+                            };
+                            if matches_bymonthday(d, dim, rule) && day_ok {
+                                let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
+                                if after < 0 {
+                                    return after;
+                                }
+                                pos = after as usize;
+                                emitted = next_emitted;
+                            }
+                        }
+                        d = d + 1;
+                    }
+                }
+            }
+            m = m + 1;
+        }
+        if rule.interval > MAX_YEAR - y {
+            return pos as i32;
+        }
+        y = y + rule.interval;
+        steps = steps + 1;
+    }
+    pos as i32
 }
 
 @export("rrule_validate")
@@ -615,6 +1055,9 @@ pub fn rrule_validate(rule: [u8]) -> i32 {
 
 @export("rrule_expand")
 pub fn rrule_expand(rule: [u8], dtstart: [u8], max_count: i32, mut out: [u8]) -> i32 {
+    if max_count <= 0 {
+        return ERR_BAD_COUNT;
+    }
     let (err, state) = parse_rule(rule);
     if err != 0 {
         return err;
@@ -623,12 +1066,19 @@ pub fn rrule_expand(rule: [u8], dtstart: [u8], max_count: i32, mut out: [u8]) ->
     if !ok {
         return ERR_BAD_DTSTART;
     }
-    let limit = if state.has_count && (max_count <= 0 || state.count < max_count) {
+    let limit = if state.has_count && state.count < max_count {
         state.count
-    } else if max_count > 0 {
-        max_count
     } else {
-        100
+        max_count
     };
-    expand_rec(start_dt, state, limit, 0, 0, out, 0)
+    if state.freq == FREQ_DAILY {
+        return expand_daily(start_dt, state, limit, mut out);
+    }
+    if state.freq == FREQ_WEEKLY {
+        return expand_weekly(start_dt, state, limit, mut out);
+    }
+    if state.freq == FREQ_MONTHLY {
+        return expand_monthly(start_dt, state, limit, mut out);
+    }
+    expand_yearly(start_dt, state, limit, mut out)
 }

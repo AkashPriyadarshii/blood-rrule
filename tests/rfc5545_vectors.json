@@ -22,7 +22,7 @@
   {
     "id": "daily-until",
     "rfc_ref": "RFC 5545 3.8.5.3",
-    "description": "Daily until December 24, 1997",
+    "description": "Daily until September 5, 1997",
     "dtstart": "19970902T090000Z",
     "rrule": "FREQ=DAILY;UNTIL=19970905T090000Z",
     "valid": true,
@@ -63,7 +63,7 @@
     ]
   },
   {
-    "id": "weekly-10",
+    "id": "weekly-5",
     "rfc_ref": "RFC 5545 3.8.5.3",
     "description": "Weekly for 5 occurrences",
     "dtstart": "19970902T090000Z",
@@ -159,14 +159,14 @@
   {
     "id": "yearly-leap-day",
     "rfc_ref": "RFC 5545 3.8.5.3",
-    "description": "Yearly with date-only value format",
+    "description": "Yearly on leap day (date-only format; omits non-leap years per RFC 5545 3.3.10)",
     "dtstart": "20240229",
     "rrule": "FREQ=YEARLY;COUNT=3",
     "valid": true,
     "expected": [
       "20240229",
-      "20250228",
-      "20260228"
+      "20280229",
+      "20320229"
     ]
   },
   {
