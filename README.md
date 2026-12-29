@@ -11,6 +11,7 @@ Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (
   <a href="https://awesome-blood.pages.dev/projects/AkashPriyadarshii/blood-rrule"><img src="https://awesome-blood.pages.dev/badges/AkashPriyadarshii/blood-rrule.svg" alt="Awesome Blood Verified" /></a>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/v/release/AkashPriyadarshii/blood-rrule?include_prereleases&style=flat-square" alt="Release" /></a>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/downloads/AkashPriyadarshii/blood-rrule/total?style=flat-square" alt="GitHub Downloads" /></a>
+  <a href="https://github.com/AkashPriyadarshii/blood-rrule/stargazers"><img src="https://img.shields.io/github/stars/AkashPriyadarshii/blood-rrule?style=flat-square&label=stars" alt="Stars" /></a>
   <img src="https://img.shields.io/badge/Blood-0.0.26-b91c1c?style=flat-square" alt="Blood 0.0.26" />
   <img src="https://img.shields.io/badge/Spec-RFC%205545-1d4ed8?style=flat-square" alt="RFC 5545" />
   <img src="https://img.shields.io/badge/caps-%5B%5D-0f766e?style=flat-square" alt="caps: []" />
@@ -18,9 +19,21 @@ Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="License: MIT" /></a>
 </p>
 
+<p>
+  <a href="#supported-rfc-5545-parts">Spec</a> ·
+  <a href="#benchmarks-measured">Benchmarks</a> ·
+  <a href="#prebuilt-release-artifacts">Artifacts</a> ·
+  <a href="#python-usage">Python</a> ·
+  <a href="#javascript--wasm-usage">WASM</a> ·
+  <a href="#automation">Automation</a> ·
+  <a href="#limits-and-non-goals">Limits</a> ·
+  <a href="#ecosystem">Ecosystem</a>
+</p>
+
 </div>
 
-> **Pre-alpha & non-affiliation:** `blood-rrule` is pre-alpha (`0.2.0`) targeting Blood `v0.0.26` and has not yet been published to PyPI or npm (download prebuilt binaries and checksums from [GitHub Releases](https://github.com/AkashPriyadarshii/blood-rrule/releases)). Verified locally on Linux `aarch64` (`librrule.so`: `99 KB`, `rrule.wasm`: `23 KB`, `0` WASM imports, `14/14` RFC 5545 vectors passing on BOTH native Python `ctypes` and Node WASM). This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
+> [!WARNING]
+> **Pre-alpha (`0.2.0`) & non-affiliation:** `blood-rrule` targets Blood `v0.0.26` and has not yet been published to PyPI or npm (download prebuilt binaries and checksums from [GitHub Releases](https://github.com/AkashPriyadarshii/blood-rrule/releases)). Verified locally on Linux `aarch64` (`librrule.so`: `99 KB`, `rrule.wasm`: `23 KB`, `0` WASM imports, `14/14` RFC 5545 vectors passing on BOTH native Python `ctypes` and Node WASM). This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
 
 ## Supported RFC 5545 Parts
 
@@ -135,6 +148,26 @@ actionlint .github/workflows/ci.yml
 
 RFC 5545 recurrence vectors live in [tests/rfc5545_vectors.json](tests/rfc5545_vectors.json).
 
+## Automation
+
+- **Upstream Blood tracker ([`watch-blood.yml`](.github/workflows/watch-blood.yml)):** runs daily (`03:29 UTC`). On a new `anomalyco/blood` release, it builds `librrule.so` + `rrule.wasm` and runs the Python RFC 5545 test suite. On pass, it updates [`TESTED_BLOOD_VERSION`](TESTED_BLOOD_VERSION), this badge, and `setup-blood` pins in `ci.yml`/`release.yml`, and closes any prior failure issue for that tag. On fail, it keeps the pin and opens/updates one deduped issue.
+- **Artifact releases ([`release.yml`](.github/workflows/release.yml)):** pushing a `v*.*.*` tag (or dispatching `workflow_dispatch`) builds and attaches `librrule.so`, `librrule.dylib`, `rrule.h`, `rrule.wasm`, and `SHA256SUMS.txt`.
+- **Dependency updates ([`dependabot.yml`](.github/dependabot.yml)):** weekly PRs for pinned GitHub Actions.
+
+## Limits and Non-Goals
+
+- **Subset of RFC 5545:** no `RDATE`, `EXDATE`, `BYSETPOS`, `HOURLY`/`MINUTELY`/`SECONDLY`, or VTIMEZONE DST transitions.
+- **Known edge cases:** `expand_yearly` with `BYMONTHDAY` (no `BYMONTH`) locks the anchor month, and `expand_weekly` caps step arithmetic for extreme intervals.
+- **Not published to PyPI/npm yet:** use prebuilt GitHub Release binaries or build from source.
+
+## Ecosystem
+
+- [`awesome-blood`](https://github.com/AkashPriyadarshii/awesome-blood): live `blood check` CI compatibility matrix and SVG badges ([site](https://awesome-blood.pages.dev/))
+- [`setup-blood`](https://github.com/AkashPriyadarshii/setup-blood): 4-OS SHA-256-verified Blood GitHub Action ([Marketplace](https://github.com/marketplace/actions/setup-blood-verified))
+- [`blood-croniter`](https://github.com/AkashPriyadarshii/blood-croniter): cron expression engine in Blood (`9.4 KB` WASM, `17.07x` faster than Python `croniter`)
+- [`blood-jni-android`](https://github.com/AkashPriyadarshii/blood-jni-android): Kotlin/Android JNI bridge (`arm64-v8a`, 16 KB ELF aligned)
+- [`tdlib-android`](https://github.com/AkashPriyadarshii/tdlib-android): precompiled TDLib AARs for Android (4 ABIs)
+
 ## Governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -146,6 +179,21 @@ RFC 5545 recurrence vectors live in [tests/rfc5545_vectors.json](tests/rfc5545_v
 ## Suggested GitHub Topics
 
 `rfc5545` `rrule` `recurrence` `blood-lang` `webassembly` `wasm` `c-abi` `ctypes` `zero-dependencies` `calendar`
+
+## Star History
+
+<a href="https://star-history.com/#AkashPriyadarshii/blood-rrule&Date">
+  <img src="https://api.star-history.com/svg?repos=AkashPriyadarshii/blood-rrule&type=Date" alt="Star History Chart" width="100%" />
+</a>
+
+## Author & Support
+
+**Akash Priyadarshi**, Patna, Bihar, India · [Portfolio](https://akashpriyadarshi.is-a.dev) · [GitHub](https://github.com/AkashPriyadarshii) · [LinkedIn](https://linkedin.com/in/akashpriyadarshii) · [X](https://x.com/AkashPdarshii)
+
+<p>
+  <a href="https://github.com/sponsors/AkashPriyadarshii"><img alt="GitHub Sponsors" src="https://img.shields.io/badge/GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" /></a>
+  <a href="https://buymeacoffee.com/AkashPriyadarshi"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=flat-square&logo=buy-me-a-coffee&logoColor=black" /></a>
+</p>
 
 ## License
 
