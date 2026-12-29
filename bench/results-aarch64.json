@@ -1,0 +1,257 @@
+{
+  "date_utc": "2026-12-29T03:45:52Z",
+  "methodology": {
+    "passes": 3,
+    "statistic": "median",
+    "warmup_calls": 20,
+    "python_gc_disabled_during_timing": true,
+    "notes": [
+      "All engines verified to produce identical RFC 5545 timestamp counts and boundary values before timing.",
+      "python_dateutil_str uses [d.strftime('%Y%m%dT%H%M%SZ') for d in rrulestr(rule, dtstart=dt)] to match blood-rrule list[str] output.",
+      "python_dateutil_dt uses list(rrulestr(rule, dtstart=dt)) as a no-strftime reference (dtstart is pre-parsed datetime).",
+      "blood_rrule_native_ctypes calls blood_rrule.expand(...) via ctypes against librrule.so (includes buffer allocation and ASCII decoding).",
+      "blood_rrule_wasm_node calls engine.expand(...) via npm/index.mjs in a single warmed Node process (excludes Node startup and WASM instantiation)."
+    ]
+  },
+  "environment": {
+    "os": "Linux 6.1.172-android14-11-o-gf87ad508a2ff aarch64",
+    "arch": "aarch64",
+    "cpu_model": "Cortex-A720",
+    "cpu_count": 8,
+    "python_version": "3.14.10",
+    "python_executable": "/tmp/bench-rrule-venv/bin/python",
+    "dateutil_version": "4.0.0",
+    "node_version": "v26.15.1",
+    "blood_version": "blood 0.0.26 (#be87d287, store vintage #33f2e756)",
+    "native_lib_path": "librrule.so",
+    "native_lib_bytes": 100720,
+    "wasm_path": "rrule.wasm",
+    "wasm_bytes": 23091
+  },
+  "workloads": [
+    {
+      "name": "DAILY;COUNT=100",
+      "rule": "FREQ=DAILY;COUNT=100",
+      "dtstart": "20260101T090000Z",
+      "max_count": 100,
+      "iterations": 1000,
+      "output_count": 100,
+      "output_first": "20260101T090000Z",
+      "output_last": "20260410T090000Z",
+      "engines": {
+        "python_dateutil_str": {
+          "pass_ms": [
+            533.678,
+            592.699,
+            523.073
+          ],
+          "median_ms": 533.678,
+          "us_per_op": 533.678,
+          "ops_per_sec": 1873.8
+        },
+        "python_dateutil_dt": {
+          "pass_ms": [
+            210.219,
+            211.834,
+            211.351
+          ],
+          "median_ms": 211.351,
+          "us_per_op": 211.351,
+          "ops_per_sec": 4731.5
+        },
+        "blood_rrule_native_ctypes": {
+          "pass_ms": [
+            27.674,
+            27.01,
+            27.747
+          ],
+          "median_ms": 27.674,
+          "us_per_op": 27.674,
+          "ops_per_sec": 36135.2,
+          "speedup_vs_dateutil_str": 19.28,
+          "speedup_vs_dateutil_dt": 7.64
+        },
+        "blood_rrule_wasm_node": {
+          "pass_ms": [
+            30.215,
+            11.1,
+            13.646
+          ],
+          "median_ms": 13.646,
+          "us_per_op": 13.646,
+          "ops_per_sec": 73282.8,
+          "speedup_vs_dateutil_str": 39.11,
+          "speedup_vs_dateutil_dt": 15.49
+        }
+      }
+    },
+    {
+      "name": "WEEKLY;BYDAY=MO,WE,FR;COUNT=52",
+      "rule": "FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=52",
+      "dtstart": "20260105T090000Z",
+      "max_count": 52,
+      "iterations": 500,
+      "output_count": 52,
+      "output_first": "20260105T090000Z",
+      "output_last": "20260504T090000Z",
+      "engines": {
+        "python_dateutil_str": {
+          "pass_ms": [
+            131.849,
+            130.453,
+            132.871
+          ],
+          "median_ms": 131.849,
+          "us_per_op": 263.697,
+          "ops_per_sec": 3792.2
+        },
+        "python_dateutil_dt": {
+          "pass_ms": [
+            55.479,
+            55.288,
+            53.336
+          ],
+          "median_ms": 55.288,
+          "us_per_op": 110.577,
+          "ops_per_sec": 9043.5
+        },
+        "blood_rrule_native_ctypes": {
+          "pass_ms": [
+            7.618,
+            7.691,
+            7.479
+          ],
+          "median_ms": 7.618,
+          "us_per_op": 15.236,
+          "ops_per_sec": 65632.7,
+          "speedup_vs_dateutil_str": 17.31,
+          "speedup_vs_dateutil_dt": 7.26
+        },
+        "blood_rrule_wasm_node": {
+          "pass_ms": [
+            5.616,
+            4.47,
+            4.464
+          ],
+          "median_ms": 4.47,
+          "us_per_op": 8.939,
+          "ops_per_sec": 111868.4,
+          "speedup_vs_dateutil_str": 29.5,
+          "speedup_vs_dateutil_dt": 12.37
+        }
+      }
+    },
+    {
+      "name": "MONTHLY;BYDAY=1FR;COUNT=36",
+      "rule": "FREQ=MONTHLY;BYDAY=1FR;COUNT=36",
+      "dtstart": "20260102T090000Z",
+      "max_count": 36,
+      "iterations": 500,
+      "output_count": 36,
+      "output_first": "20260102T090000Z",
+      "output_last": "20281201T090000Z",
+      "engines": {
+        "python_dateutil_str": {
+          "pass_ms": [
+            181.598,
+            185.707,
+            187.093
+          ],
+          "median_ms": 185.707,
+          "us_per_op": 371.414,
+          "ops_per_sec": 2692.4
+        },
+        "python_dateutil_dt": {
+          "pass_ms": [
+            131.039,
+            128.206,
+            129.393
+          ],
+          "median_ms": 129.393,
+          "us_per_op": 258.786,
+          "ops_per_sec": 3864.2
+        },
+        "blood_rrule_native_ctypes": {
+          "pass_ms": [
+            16.557,
+            15.308,
+            15.063
+          ],
+          "median_ms": 15.308,
+          "us_per_op": 30.615,
+          "ops_per_sec": 32663.3,
+          "speedup_vs_dateutil_str": 12.13,
+          "speedup_vs_dateutil_dt": 8.45
+        },
+        "blood_rrule_wasm_node": {
+          "pass_ms": [
+            17.971,
+            17.127,
+            17.518
+          ],
+          "median_ms": 17.518,
+          "us_per_op": 35.036,
+          "ops_per_sec": 28541.7,
+          "speedup_vs_dateutil_str": 10.6,
+          "speedup_vs_dateutil_dt": 7.39
+        }
+      }
+    },
+    {
+      "name": "MONTHLY;BYMONTHDAY=-1;COUNT=24",
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=24",
+      "dtstart": "20260131T090000Z",
+      "max_count": 24,
+      "iterations": 500,
+      "output_count": 24,
+      "output_first": "20260131T090000Z",
+      "output_last": "20271231T090000Z",
+      "engines": {
+        "python_dateutil_str": {
+          "pass_ms": [
+            137.826,
+            136.294,
+            137.074
+          ],
+          "median_ms": 137.074,
+          "us_per_op": 274.148,
+          "ops_per_sec": 3647.7
+        },
+        "python_dateutil_dt": {
+          "pass_ms": [
+            96.501,
+            96.156,
+            96.061
+          ],
+          "median_ms": 96.156,
+          "us_per_op": 192.312,
+          "ops_per_sec": 5199.9
+        },
+        "blood_rrule_native_ctypes": {
+          "pass_ms": [
+            8.556,
+            8.935,
+            8.435
+          ],
+          "median_ms": 8.556,
+          "us_per_op": 17.112,
+          "ops_per_sec": 58440.1,
+          "speedup_vs_dateutil_str": 16.02,
+          "speedup_vs_dateutil_dt": 11.24
+        },
+        "blood_rrule_wasm_node": {
+          "pass_ms": [
+            8.195,
+            7.45,
+            7.832
+          ],
+          "median_ms": 7.832,
+          "us_per_op": 15.664,
+          "ops_per_sec": 63840.7,
+          "speedup_vs_dateutil_str": 17.5,
+          "speedup_vs_dateutil_dt": 12.28
+        }
+      }
+    }
+  ]
+}

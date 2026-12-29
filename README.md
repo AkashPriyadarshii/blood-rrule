@@ -40,9 +40,30 @@ Additional invariants: duplicate keys are rejected, leap-day yearly rules (`2024
 | Runtime deps | Zero | Python/JS ecosystem |
 | Targets | Native C-ABI + `rrule.wasm` | Python / JavaScript |
 | Spec coverage | Core `RRULE` subset listed above | Full RFC 5545 (`RDATE`, `EXDATE`, `BYSETPOS`, `HOURLY`–`SECONDLY`, timezones) |
-| Benchmarks | TBD — measured in CI | Mature, widely benchmarked |
+| Benchmarks | 12.1x–19.3x native / 10.6x–39.1x WASM vs `python-dateutil` (see below) | Mature, widely benchmarked |
 
 Use `dateutil.rrule` or `rrule.js` when you need full RFC 5545 coverage, timezone transitions, or sub-daily frequencies today. Use `blood-rrule` when you want a small, dependency-free core engine across C-ABI, Python (`ctypes`), and WASM.
+
+## Benchmarks (Measured)
+
+Measured on `2026-12-29T03:45:52Z` on Linux `aarch64` (`6.1.172-android14-11-o-gf87ad508a2ff`, `Cortex-A720`, 8 cores) with Python `3.14.10`, `python-dateutil 4.0.0`, Node `v26.15.1`, `blood 0.0.26 (#be87d287, store vintage #33f2e756)`, `librrule.so` (`100720` B), and `rrule.wasm` (`23091` B).
+
+| Workload | Calls | `dateutil` (`str`) | `dateutil` (`datetime`) | Native (`ctypes`) | WASM (Node) |
+|---|---:|---:|---:|---:|---:|
+| `DAILY;COUNT=100` | 1000 | 533.68 ms (1,873.8 ops/s) | 211.35 ms (4,731.5 ops/s) | 27.67 ms (36,135.2 ops/s, **19.28x**) | 13.65 ms (73,282.8 ops/s, **39.11x**) |
+| `WEEKLY;BYDAY=MO,WE,FR;COUNT=52` | 500 | 131.85 ms (3,792.2 ops/s) | 55.29 ms (9,043.5 ops/s) | 7.62 ms (65,632.7 ops/s, **17.31x**) | 4.47 ms (111,868.4 ops/s, **29.50x**) |
+| `MONTHLY;BYDAY=1FR;COUNT=36` | 500 | 185.71 ms (2,692.4 ops/s) | 129.39 ms (3,864.2 ops/s) | 15.31 ms (32,663.3 ops/s, **12.13x**) | 17.52 ms (28,541.7 ops/s, **10.60x**) |
+| `MONTHLY;BYMONTHDAY=-1;COUNT=24` | 500 | 137.07 ms (3,647.7 ops/s) | 96.16 ms (5,199.9 ops/s) | 8.56 ms (58,440.1 ops/s, **16.02x**) | 7.83 ms (63,840.7 ops/s, **17.50x**) |
+
+Speedups are calculated against `dateutil` (`str`) median time (`[d.strftime("%Y%m%dT%H%M%SZ") for d in rrulestr(rule, dtstart=dt)]`), which returns the same `list[str]` format as `blood-rrule`. The `dateutil` (`datetime`) column omits `strftime` formatting as a reference (`dtstart` is pre-parsed as a `datetime` for both `dateutil` runs). Each engine warms up for 20 calls, runs 3 timed passes (median reported), and disables Python GC during timed Python loops; WASM runs inside a single warmed Node process excluding startup and instantiation. All outputs are checked for matching counts and boundary timestamps before timing.
+
+Raw JSON: [bench/results-aarch64.json](bench/results-aarch64.json).
+
+Reproduce (requires `python-dateutil` installed in the active Python environment):
+
+```bash
+python3 bench/benchmark.py
+```
 
 ## Build
 
