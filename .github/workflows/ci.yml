@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            lib_name: librrule.so
+          - os: macos-latest
+            lib_name: librrule.dylib
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: AkashPriyadarshii/setup-blood@v0.1.1
+
+      - name: Build native cdylib and C header
+        run: blood build rrule --release --emit cdylib --emit-header rrule.h -o ${{ matrix.lib_name }}
+
+      - name: Build WASM cdylib
+        if: matrix.os == 'ubuntu-latest'
+        run: blood build rrule --release --target wasm32-unknown-unknown --emit cdylib -o rrule.wasm
+
+      - name: Run Python tests
+        env:
+          BLOOD_RRULE_LIB: ${{ github.workspace }}/${{ matrix.lib_name }}
+        run: python3 -m unittest discover -s tests -v

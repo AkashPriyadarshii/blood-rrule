@@ -1,0 +1,634 @@
+// Pure Blood RFC 5545 recurrence rule (RRULE) engine.
+// Supports FREQ (DAILY, WEEKLY, MONTHLY, YEARLY), INTERVAL, COUNT, UNTIL,
+// BYDAY (optional ordinal), BYMONTHDAY, BYMONTH, and WKST.
+// No external dependencies. Exported C-ABI functions are non-generic and infallible.
+
+pub const ERR_EMPTY: i32 = -1;
+pub const ERR_BAD_SYNTAX: i32 = -2;
+pub const ERR_MISSING_FREQ: i32 = -3;
+pub const ERR_BAD_FREQ: i32 = -4;
+pub const ERR_BAD_INTERVAL: i32 = -5;
+pub const ERR_BAD_COUNT: i32 = -6;
+pub const ERR_BAD_UNTIL: i32 = -7;
+pub const ERR_BAD_BYDAY: i32 = -8;
+pub const ERR_BAD_BYMONTHDAY: i32 = -9;
+pub const ERR_BAD_BYMONTH: i32 = -10;
+pub const ERR_BAD_WKST: i32 = -11;
+pub const ERR_UNKNOWN_PART: i32 = -12;
+pub const ERR_COUNT_AND_UNTIL: i32 = -13;
+pub const ERR_BAD_DTSTART: i32 = -14;
+pub const ERR_BUF_TOO_SMALL: i32 = -15;
+
+pub const FREQ_DAILY: i32 = 1;
+pub const FREQ_WEEKLY: i32 = 2;
+pub const FREQ_MONTHLY: i32 = 3;
+pub const FREQ_YEARLY: i32 = 4;
+
+@derive(Copy)
+pub struct DateTime {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+    pub is_utc: bool,
+    pub has_time: bool,
+}
+
+@derive(Copy)
+pub struct RuleState {
+    pub freq: i32,
+    pub interval: i32,
+    pub has_count: bool,
+    pub count: i32,
+    pub has_until: bool,
+    pub until: DateTime,
+    pub wkst: i32,
+    pub byday_mask: i32,
+    pub has_byday: bool,
+    pub has_bymonthday: bool,
+    pub bymonth_mask: i32,
+    pub has_bymonth: bool,
+}
+
+fn empty_datetime() -> DateTime {
+    DateTime {
+        year: 0,
+        month: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        is_utc: false,
+        has_time: false,
+    }
+}
+
+fn default_rule() -> RuleState {
+    RuleState {
+        freq: 0,
+        interval: 1,
+        has_count: false,
+        count: 0,
+        has_until: false,
+        until: empty_datetime(),
+        wkst: 0, // MO
+        byday_mask: 0,
+        has_byday: false,
+        has_bymonthday: false,
+        bymonth_mask: 0,
+        has_bymonth: false,
+    }
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+fn digit_val(b: u8) -> i32 {
+    (b - 48) as i32
+}
+
+fn slice_eq(buf: [u8], start: usize, end: usize, lit: [u8]) -> bool {
+    let seg_len = end - start;
+    if seg_len != lit.len() {
+        return false;
+    }
+    slice_eq_at(buf, start, lit, 0)
+}
+
+fn slice_eq_at(buf: [u8], start: usize, lit: [u8], idx: usize) -> bool {
+    if idx >= lit.len() {
+        return true;
+    }
+    if buf[start + idx] != lit[idx] {
+        return false;
+    }
+    slice_eq_at(buf, start, lit, idx + 1)
+}
+
+fn find_byte(buf: [u8], start: usize, end: usize, target: u8) -> i32 {
+    if start >= end {
+        return -1;
+    }
+    if buf[start] == target {
+        return start as i32;
+    }
+    find_byte(buf, start + 1, end, target)
+}
+
+fn parse_uint_rec(buf: [u8], pos: usize, end: usize, acc: i32) -> i32 {
+    if pos >= end {
+        return acc;
+    }
+    let b = buf[pos];
+    if !is_digit(b) {
+        return -1;
+    }
+    if acc > 200000000 {
+        return -1;
+    }
+    parse_uint_rec(buf, pos + 1, end, acc * 10 + digit_val(b))
+}
+
+fn parse_uint(buf: [u8], start: usize, end: usize) -> i32 {
+    if start >= end {
+        return -1;
+    }
+    parse_uint_rec(buf, start, end, 0)
+}
+
+fn parse_signed_int(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+    if start >= end {
+        return (false, 0);
+    }
+    let first = buf[start];
+    if first == 45 { // '-'
+        let v = parse_uint(buf, start + 1, end);
+        if v <= 0 {
+            return (false, 0);
+        }
+        return (true, 0 - v);
+    }
+    if first == 43 { // '+'
+        let v = parse_uint(buf, start + 1, end);
+        if v <= 0 {
+            return (false, 0);
+        }
+        return (true, v);
+    }
+    let v = parse_uint(buf, start, end);
+    if v < 0 {
+        return (false, 0);
+    }
+    (true, v)
+}
+
+fn is_leap_year(year: i32) -> bool {
+    if year % 400 == 0 {
+        return true;
+    }
+    if year % 100 == 0 {
+        return false;
+    }
+    year % 4 == 0
+}
+
+fn days_in_month(year: i32, month: i32) -> i32 {
+    if month == 2 {
+        if is_leap_year(year) { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+// Returns 0=MO, 1=TU, 2=WE, 3=TH, 4=FR, 5=SA, 6=SU, or -1 if invalid.
+fn parse_weekday_code(buf: [u8], start: usize, end: usize) -> i32 {
+    if end - start != 2 {
+        return -1;
+    }
+    let a = buf[start];
+    let b = buf[start + 1];
+    if a == 77 && b == 79 { return 0; } // MO
+    if a == 84 && b == 85 { return 1; } // TU
+    if a == 87 && b == 69 { return 2; } // WE
+    if a == 84 && b == 72 { return 3; } // TH
+    if a == 70 && b == 82 { return 4; } // FR
+    if a == 83 && b == 65 { return 5; } // SA
+    if a == 83 && b == 85 { return 6; } // SU
+    -1
+}
+
+fn parse_freq(buf: [u8], start: usize, end: usize) -> i32 {
+    if slice_eq(buf, start, end, b"DAILY") { return FREQ_DAILY; }
+    if slice_eq(buf, start, end, b"WEEKLY") { return FREQ_WEEKLY; }
+    if slice_eq(buf, start, end, b"MONTHLY") { return FREQ_MONTHLY; }
+    if slice_eq(buf, start, end, b"YEARLY") { return FREQ_YEARLY; }
+    0
+}
+
+fn parse_datetime(buf: [u8], start: usize, end: usize) -> (bool, DateTime) {
+    let n = end - start;
+    if n != 8 && n != 15 && n != 16 {
+        return (false, empty_datetime());
+    }
+    let year = parse_uint(buf, start, start + 4);
+    let month = parse_uint(buf, start + 4, start + 6);
+    let day = parse_uint(buf, start + 6, start + 8);
+    if year < 1 || month < 1 || month > 12 {
+        return (false, empty_datetime());
+    }
+    let dim = days_in_month(year, month);
+    if day < 1 || day > dim {
+        return (false, empty_datetime());
+    }
+    if n == 8 {
+        return (true, DateTime {
+            year: year,
+            month: month,
+            day: day,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            is_utc: false,
+            has_time: false,
+        });
+    }
+    if buf[start + 8] != 84 { // 'T'
+        return (false, empty_datetime());
+    }
+    let hour = parse_uint(buf, start + 9, start + 11);
+    let minute = parse_uint(buf, start + 11, start + 13);
+    let second = parse_uint(buf, start + 13, start + 15);
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+        return (false, empty_datetime());
+    }
+    let utc = if n == 16 {
+        if buf[start + 15] != 90 { // 'Z'
+            return (false, empty_datetime());
+        }
+        true
+    } else {
+        false
+    };
+    (true, DateTime {
+        year: year,
+        month: month,
+        day: day,
+        hour: hour,
+        minute: minute,
+        second: second,
+        is_utc: utc,
+        has_time: true,
+    })
+}
+
+fn validate_byday_item(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+    let n = end - start;
+    if n < 2 {
+        return (false, 0);
+    }
+    let wd = parse_weekday_code(buf, end - 2, end);
+    if wd < 0 {
+        return (false, 0);
+    }
+    if n == 2 {
+        return (true, wd);
+    }
+    let (ok, ord) = parse_signed_int(buf, start, end - 2);
+    if !ok || ord == 0 || ord < -53 || ord > 53 {
+        return (false, 0);
+    }
+    (true, wd)
+}
+
+fn parse_byday_list(buf: [u8], pos: usize, end: usize, mask: i32) -> (bool, i32) {
+    if pos >= end {
+        return (false, mask);
+    }
+    let comma = find_byte(buf, pos, end, 44); // ','
+    let seg_end = if comma < 0 { end } else { comma as usize };
+    let (ok, wd) = validate_byday_item(buf, pos, seg_end);
+    if !ok {
+        return (false, mask);
+    }
+    let next_mask = mask | (1 << wd);
+    if comma < 0 {
+        return (true, next_mask);
+    }
+    parse_byday_list(buf, seg_end + 1, end, next_mask)
+}
+
+fn parse_bymonthday_list(buf: [u8], pos: usize, end: usize) -> bool {
+    if pos >= end {
+        return false;
+    }
+    let comma = find_byte(buf, pos, end, 44);
+    let seg_end = if comma < 0 { end } else { comma as usize };
+    let (ok, val) = parse_signed_int(buf, pos, seg_end);
+    if !ok || val == 0 || val < -31 || val > 31 {
+        return false;
+    }
+    if comma < 0 {
+        return true;
+    }
+    parse_bymonthday_list(buf, seg_end + 1, end)
+}
+
+fn parse_bymonth_list(buf: [u8], pos: usize, end: usize, mask: i32) -> (bool, i32) {
+    if pos >= end {
+        return (false, mask);
+    }
+    let comma = find_byte(buf, pos, end, 44);
+    let seg_end = if comma < 0 { end } else { comma as usize };
+    let val = parse_uint(buf, pos, seg_end);
+    if val < 1 || val > 12 {
+        return (false, mask);
+    }
+    let next_mask = mask | (1 << val);
+    if comma < 0 {
+        return (true, next_mask);
+    }
+    parse_bymonth_list(buf, seg_end + 1, end, next_mask)
+}
+
+fn apply_part(
+    buf: [u8],
+    key_start: usize,
+    key_end: usize,
+    val_start: usize,
+    val_end: usize,
+    state: RuleState,
+) -> (i32, RuleState) {
+    if slice_eq(buf, key_start, key_end, b"FREQ") {
+        let f = parse_freq(buf, val_start, val_end);
+        if f == 0 {
+            return (ERR_BAD_FREQ, state);
+        }
+        return (0, RuleState { freq: f, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"INTERVAL") {
+        let v = parse_uint(buf, val_start, val_end);
+        if v <= 0 {
+            return (ERR_BAD_INTERVAL, state);
+        }
+        return (0, RuleState { interval: v, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"COUNT") {
+        let v = parse_uint(buf, val_start, val_end);
+        if v <= 0 {
+            return (ERR_BAD_COUNT, state);
+        }
+        return (0, RuleState { has_count: true, count: v, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"UNTIL") {
+        let (ok, dt) = parse_datetime(buf, val_start, val_end);
+        if !ok {
+            return (ERR_BAD_UNTIL, state);
+        }
+        return (0, RuleState { has_until: true, until: dt, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"BYDAY") {
+        let (ok, mask) = parse_byday_list(buf, val_start, val_end, 0);
+        if !ok {
+            return (ERR_BAD_BYDAY, state);
+        }
+        return (0, RuleState { has_byday: true, byday_mask: mask, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"BYMONTHDAY") {
+        if !parse_bymonthday_list(buf, val_start, val_end) {
+            return (ERR_BAD_BYMONTHDAY, state);
+        }
+        return (0, RuleState { has_bymonthday: true, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"BYMONTH") {
+        let (ok, mask) = parse_bymonth_list(buf, val_start, val_end, 0);
+        if !ok {
+            return (ERR_BAD_BYMONTH, state);
+        }
+        return (0, RuleState { has_bymonth: true, bymonth_mask: mask, ..state });
+    }
+    if slice_eq(buf, key_start, key_end, b"WKST") {
+        let wd = parse_weekday_code(buf, val_start, val_end);
+        if wd < 0 {
+            return (ERR_BAD_WKST, state);
+        }
+        return (0, RuleState { wkst: wd, ..state });
+    }
+    (ERR_UNKNOWN_PART, state)
+}
+
+fn parse_rule_rec(buf: [u8], pos: usize, end: usize, state: RuleState) -> (i32, RuleState) {
+    if pos >= end {
+        return (0, state);
+    }
+    let semi = find_byte(buf, pos, end, 59); // ';'
+    let seg_end = if semi < 0 { end } else { semi as usize };
+    let eq = find_byte(buf, pos, seg_end, 61); // '='
+    if eq < 0 || eq as usize == pos || (eq as usize) + 1 >= seg_end {
+        return (ERR_BAD_SYNTAX, state);
+    }
+    let (err, next_state) = apply_part(
+        buf,
+        pos,
+        eq as usize,
+        (eq as usize) + 1,
+        seg_end,
+        state,
+    );
+    if err != 0 {
+        return (err, next_state);
+    }
+    if semi < 0 {
+        return (0, next_state);
+    }
+    parse_rule_rec(buf, seg_end + 1, end, next_state)
+}
+
+fn strip_rrule_prefix(buf: [u8]) -> usize {
+    if buf.len() >= 6 && slice_eq(buf, 0, 6, b"RRULE:") {
+        6
+    } else {
+        0
+    }
+}
+
+fn parse_rule(buf: [u8]) -> (i32, RuleState) {
+    let start = strip_rrule_prefix(buf);
+    if start >= buf.len() {
+        return (ERR_EMPTY, default_rule());
+    }
+    let (err, state) = parse_rule_rec(buf, start, buf.len(), default_rule());
+    if err != 0 {
+        return (err, state);
+    }
+    if state.freq == 0 {
+        return (ERR_MISSING_FREQ, state);
+    }
+    if state.has_count && state.has_until {
+        return (ERR_COUNT_AND_UNTIL, state);
+    }
+    (0, state)
+}
+
+// Convert civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+fn days_from_civil(year: i32, month: i32, day: i32) -> i32 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 };
+    let yoe = y - era * 400;
+    let m = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+// 0=MO, 1=TU, 2=WE, 3=TH, 4=FR, 5=SA, 6=SU (1970-01-01 was Thursday = 3).
+fn weekday_of(year: i32, month: i32, day: i32) -> i32 {
+    let d = days_from_civil(year, month, day);
+    let r = (d + 3) % 7;
+    if r < 0 { r + 7 } else { r }
+}
+
+fn dt_le(a: DateTime, b: DateTime) -> bool {
+    if a.year != b.year { return a.year < b.year; }
+    if a.month != b.month { return a.month < b.month; }
+    if a.day != b.day { return a.day < b.day; }
+    if a.hour != b.hour { return a.hour < b.hour; }
+    if a.minute != b.minute { return a.minute < b.minute; }
+    a.second <= b.second
+}
+
+fn advance_days(dt: DateTime, delta: i32) -> DateTime {
+    if delta <= 0 {
+        return dt;
+    }
+    let dim = days_in_month(dt.year, dt.month);
+    if dt.day + 1 <= dim {
+        return advance_days(DateTime { day: dt.day + 1, ..dt }, delta - 1);
+    }
+    if dt.month < 12 {
+        return advance_days(DateTime { month: dt.month + 1, day: 1, ..dt }, delta - 1);
+    }
+    advance_days(DateTime { year: dt.year + 1, month: 1, day: 1, ..dt }, delta - 1)
+}
+
+fn advance_months(dt: DateTime, delta: i32) -> DateTime {
+    let total = (dt.year * 12 + (dt.month - 1)) + delta;
+    let ny = total / 12;
+    let nm = (total % 12) + 1;
+    let dim = days_in_month(ny, nm);
+    let nd = if dt.day > dim { dim } else { dt.day };
+    DateTime { year: ny, month: nm, day: nd, ..dt }
+}
+
+fn advance_step(dt: DateTime, rule: RuleState) -> DateTime {
+    if rule.freq == FREQ_DAILY {
+        return advance_days(dt, rule.interval);
+    }
+    if rule.freq == FREQ_WEEKLY {
+        return advance_days(dt, rule.interval * 7);
+    }
+    if rule.freq == FREQ_MONTHLY {
+        return advance_months(dt, rule.interval);
+    }
+    advance_months(dt, rule.interval * 12)
+}
+
+fn matches_filters(dt: DateTime, rule: RuleState) -> bool {
+    if rule.has_bymonth {
+        if (rule.bymonth_mask & (1 << dt.month)) == 0 {
+            return false;
+        }
+    }
+    if rule.has_byday {
+        let wd = weekday_of(dt.year, dt.month, dt.day);
+        if (rule.byday_mask & (1 << wd)) == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn write_digits2(mut out: [u8], pos: usize, v: i32) -> usize {
+    out[pos] = (48 + (v / 10) % 10) as u8;
+    out[pos + 1] = (48 + (v % 10)) as u8;
+    pos + 2
+}
+
+fn write_digits4(mut out: [u8], pos: usize, v: i32) -> usize {
+    out[pos] = (48 + (v / 1000) % 10) as u8;
+    out[pos + 1] = (48 + (v / 100) % 10) as u8;
+    out[pos + 2] = (48 + (v / 10) % 10) as u8;
+    out[pos + 3] = (48 + (v % 10)) as u8;
+    pos + 4
+}
+
+fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
+    let needed = if dt.has_time {
+        if dt.is_utc { 16 } else { 15 }
+    } else {
+        8
+    };
+    if pos + needed > out.len() {
+        return ERR_BUF_TOO_SMALL;
+    }
+    let p1 = write_digits4(out, pos, dt.year);
+    let p2 = write_digits2(out, p1, dt.month);
+    let p3 = write_digits2(out, p2, dt.day);
+    if !dt.has_time {
+        return p3 as i32;
+    }
+    out[p3] = 84; // 'T'
+    let p4 = write_digits2(out, p3 + 1, dt.hour);
+    let p5 = write_digits2(out, p4, dt.minute);
+    let p6 = write_digits2(out, p5, dt.second);
+    if dt.is_utc {
+        out[p6] = 90; // 'Z'
+        return (p6 + 1) as i32;
+    }
+    p6 as i32
+}
+
+fn expand_rec(
+    cur: DateTime,
+    rule: RuleState,
+    limit: i32,
+    emitted: i32,
+    steps: i32,
+    mut out: [u8],
+    pos: usize,
+) -> i32 {
+    if emitted >= limit || steps >= 10000 {
+        return pos as i32;
+    }
+    if rule.has_until && !dt_le(cur, rule.until) {
+        return pos as i32;
+    }
+    let next_dt = advance_step(cur, rule);
+    if !matches_filters(cur, rule) {
+        return expand_rec(next_dt, rule, limit, emitted, steps + 1, out, pos);
+    }
+    let sep_pos = if emitted > 0 {
+        if pos >= out.len() {
+            return ERR_BUF_TOO_SMALL;
+        }
+        out[pos] = 10; // '\n'
+        pos + 1
+    } else {
+        pos
+    };
+    let after = write_datetime(out, sep_pos, cur);
+    if after < 0 {
+        return after;
+    }
+    expand_rec(next_dt, rule, limit, emitted + 1, steps + 1, out, after as usize)
+}
+
+@export("rrule_validate")
+pub fn rrule_validate(rule: [u8]) -> i32 {
+    let (err, _state) = parse_rule(rule);
+    err
+}
+
+@export("rrule_expand")
+pub fn rrule_expand(rule: [u8], dtstart: [u8], max_count: i32, mut out: [u8]) -> i32 {
+    let (err, state) = parse_rule(rule);
+    if err != 0 {
+        return err;
+    }
+    let (ok, start_dt) = parse_datetime(dtstart, 0, dtstart.len());
+    if !ok {
+        return ERR_BAD_DTSTART;
+    }
+    let limit = if state.has_count && (max_count <= 0 || state.count < max_count) {
+        state.count
+    } else if max_count > 0 {
+        max_count
+    } else {
+        100
+    };
+    expand_rec(start_dt, state, limit, 0, 0, out, 0)
+}

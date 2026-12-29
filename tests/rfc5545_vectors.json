@@ -1,0 +1,190 @@
+[
+  {
+    "id": "daily-10",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Daily for 10 occurrences",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=DAILY;COUNT=10",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19970903T090000Z",
+      "19970904T090000Z",
+      "19970905T090000Z",
+      "19970906T090000Z",
+      "19970907T090000Z",
+      "19970908T090000Z",
+      "19970909T090000Z",
+      "19970910T090000Z",
+      "19970911T090000Z"
+    ]
+  },
+  {
+    "id": "daily-until",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Daily until December 24, 1997",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=DAILY;UNTIL=19970905T090000Z",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19970903T090000Z",
+      "19970904T090000Z",
+      "19970905T090000Z"
+    ]
+  },
+  {
+    "id": "daily-interval-2",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Every other day",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=DAILY;INTERVAL=2;COUNT=4",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19970904T090000Z",
+      "19970906T090000Z",
+      "19970908T090000Z"
+    ]
+  },
+  {
+    "id": "daily-interval-10",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Every 10 days, 5 occurrences",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=DAILY;INTERVAL=10;COUNT=5",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19970912T090000Z",
+      "19970922T090000Z",
+      "19971002T090000Z",
+      "19971012T090000Z"
+    ]
+  },
+  {
+    "id": "weekly-10",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Weekly for 5 occurrences",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=WEEKLY;COUNT=5",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19970909T090000Z",
+      "19970916T090000Z",
+      "19970923T090000Z",
+      "19970930T090000Z"
+    ]
+  },
+  {
+    "id": "weekly-interval-2-wkst",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Every other week with WKST=SU",
+    "dtstart": "19970805T090000Z",
+    "rrule": "FREQ=WEEKLY;INTERVAL=2;WKST=SU;COUNT=3",
+    "valid": true,
+    "expected": [
+      "19970805T090000Z",
+      "19970819T090000Z",
+      "19970902T090000Z"
+    ]
+  },
+  {
+    "id": "weekly-byday-mwf",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Weekly on Monday, Wednesday, and Friday",
+    "dtstart": "19970901T090000Z",
+    "rrule": "FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=3",
+    "valid": true,
+    "expected": [
+      "19970901T090000Z",
+      "19970903T090000Z",
+      "19970905T090000Z"
+    ]
+  },
+  {
+    "id": "monthly-count-4",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Monthly on the same day of month",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=MONTHLY;COUNT=4",
+    "valid": true,
+    "expected": [
+      "19970902T090000Z",
+      "19971002T090000Z",
+      "19971102T090000Z",
+      "19971202T090000Z"
+    ]
+  },
+  {
+    "id": "monthly-bymonthday-last",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Monthly on the last day of the month",
+    "dtstart": "19970930T090000Z",
+    "rrule": "FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3",
+    "valid": true,
+    "expected": [
+      "19970930T090000Z",
+      "19971031T090000Z",
+      "19971130T090000Z"
+    ]
+  },
+  {
+    "id": "monthly-byday-1fr",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Monthly on the first Friday",
+    "dtstart": "19970905T090000Z",
+    "rrule": "FREQ=MONTHLY;BYDAY=1FR;COUNT=3",
+    "valid": true,
+    "expected": [
+      "19970905T090000Z",
+      "19971003T090000Z",
+      "19971107T090000Z"
+    ]
+  },
+  {
+    "id": "yearly-interval-2-bymonth",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Every other year in January",
+    "dtstart": "19970101T090000Z",
+    "rrule": "FREQ=YEARLY;INTERVAL=2;BYMONTH=1;COUNT=3",
+    "valid": true,
+    "expected": [
+      "19970101T090000Z",
+      "19990101T090000Z",
+      "20010101T090000Z"
+    ]
+  },
+  {
+    "id": "yearly-leap-day",
+    "rfc_ref": "RFC 5545 3.8.5.3",
+    "description": "Yearly with date-only value format",
+    "dtstart": "20240229",
+    "rrule": "FREQ=YEARLY;COUNT=3",
+    "valid": true,
+    "expected": [
+      "20240229",
+      "20250228",
+      "20260228"
+    ]
+  },
+  {
+    "id": "invalid-missing-freq",
+    "rfc_ref": "RFC 5545 3.3.10",
+    "description": "Invalid rule missing required FREQ",
+    "dtstart": "19970902T090000Z",
+    "rrule": "INTERVAL=2;COUNT=3",
+    "valid": false,
+    "expected": []
+  },
+  {
+    "id": "invalid-count-and-until",
+    "rfc_ref": "RFC 5545 3.3.10",
+    "description": "Invalid rule combining COUNT and UNTIL",
+    "dtstart": "19970902T090000Z",
+    "rrule": "FREQ=DAILY;COUNT=3;UNTIL=19970910T090000Z",
+    "valid": false,
+    "expected": []
+  }
+]

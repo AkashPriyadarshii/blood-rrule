@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blood-rrule"
+version = "0.1.0"
+description = "Zero-dependency Python ctypes wrapper for the pure Blood RFC 5545 RRULE engine"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["python"]
