@@ -1,0 +1,217 @@
+name: Watch Blood releases
+
+on:
+  schedule:
+    - cron: '29 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional Blood version override (e.g. 0.0.26) to test and promote'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-blood
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      version: ${{ steps.compare.outputs.version }}
+      tag: ${{ steps.compare.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare latest upstream Blood release
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OVERRIDE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          current="$(tr -d '[:space:]' < TESTED_BLOOD_VERSION)"
+          if [ -n "${OVERRIDE_VERSION}" ]; then
+            latest="${OVERRIDE_VERSION#v}"
+          else
+            tag="$(gh api repos/anomalyco/blood/releases/latest --jq '.tag_name // empty')"
+            if [ -z "${tag}" ]; then
+              echo "::error::Failed to fetch latest anomalyco/blood release tag"
+              exit 1
+            fi
+            latest="${tag#v}"
+          fi
+          if ! printf '%s' "${latest}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+            echo "::error::Invalid Blood version: ${latest}"
+            exit 1
+          fi
+          echo "current=${current} latest=${latest}"
+          echo "version=${latest}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${latest}" >> "$GITHUB_OUTPUT"
+          if [ "${latest}" != "${current}" ] || [ -n "${OVERRIDE_VERSION}" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify-new-release:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Blood compiler
+        uses: AkashPriyadarshii/setup-blood@09ba19e4dc30781f131f4a7201eb8b51a6a42633 # v0.1.1
+        with:
+          version: ${{ needs.check.outputs.version }}
+
+      - name: Build native cdylib and C header
+        run: blood build rrule --release --emit cdylib --emit-header rrule.h -o librrule.so
+
+      - name: Ensure wasm-ld (lld) is available
+        run: |
+          if ! command -v wasm-ld >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends lld
+          fi
+
+      - name: Build WASM cdylib
+        run: blood build rrule --release --target wasm32-unknown-unknown --emit cdylib -o rrule.wasm
+
+      - name: Run Python tests against native library
+        env:
+          BLOOD_RRULE_LIB: ${{ github.workspace }}/librrule.so
+        run: python3 -m unittest discover -s tests -v
+
+  promote:
+    needs: [check, verify-new-release]
+    if: needs.check.outputs.changed == 'true' && needs.verify-new-release.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Update TESTED_BLOOD_VERSION, README badge, and workflow pins
+        env:
+          NEW_VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_TAG: ${{ needs.check.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          old_ver = pathlib.Path("TESTED_BLOOD_VERSION").read_text(encoding="utf-8").strip()
+          new_ver = os.environ["NEW_VERSION"].strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", new_ver):
+              raise SystemExit(f"invalid version: {new_ver}")
+
+          pathlib.Path("TESTED_BLOOD_VERSION").write_text(f"{new_ver}\n", encoding="utf-8")
+
+          readme_path = pathlib.Path("README.md")
+          readme = readme_path.read_text(encoding="utf-8")
+          readme = re.sub(r"(badge/Blood-)[^-]+(-)", rf"\g<1>{new_ver}\g<2>", readme)
+          readme = re.sub(r'(alt="Blood )[^"]+(")', rf"\g<1>{new_ver}\g<2>", readme)
+          readme = readme.replace(f"Blood (`v{old_ver}`)", f"Blood (`v{new_ver}`)")
+          readme = readme.replace(f"Blood `v{old_ver}`", f"Blood `v{new_ver}`")
+          readme = readme.replace(f"Blood `{old_ver}`", f"Blood `{new_ver}`")
+          readme_path.write_text(readme, encoding="utf-8")
+
+          for wf_name in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+              wf_path = pathlib.Path(wf_name)
+              if not wf_path.exists():
+                  continue
+              lines = wf_path.read_text(encoding="utf-8").splitlines(keepends=True)
+              in_setup_blood = False
+              out = []
+              for line in lines:
+                  if "AkashPriyadarshii/setup-blood@" in line:
+                      in_setup_blood = True
+                  elif in_setup_blood and re.match(r"^\s*-\s+name:|^\s*-\s+uses:", line):
+                      in_setup_blood = False
+                  if in_setup_blood and re.match(r"^\s*version:\s*['\"]?[^'\"\s]+['\"]?\s*$", line):
+                      line = re.sub(r"(version:\s*['\"]?)[^'\"\s]+(['\"]?)", rf"\g<1>{new_ver}\g<2>", line)
+                      in_setup_blood = False
+                  out.append(line)
+              wf_path.write_text("".join(out), encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add TESTED_BLOOD_VERSION README.md .github/workflows/ci.yml .github/workflows/release.yml
+          if [ -n "$(git diff --cached --name-only)" ]; then
+            git commit -m "chore(ci): verify and promote Blood v${NEW_VERSION} [skip ci]"
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main; then
+                break
+              fi
+              if [ "${attempt}" -eq 3 ]; then
+                echo "::error::Failed to push version bump after 3 attempts"
+                exit 1
+              fi
+              git pull --rebase origin main || { git rebase --abort || true; exit 1; }
+            done
+          else
+            echo "Already at ${NEW_VERSION}."
+          fi
+
+          # Auto-close matching failure issue if a previous run failed on this tag.
+          title="Blood ${BLOOD_TAG}: compatibility check failed"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "${existing}" ]; then
+            gh issue close "${existing}" --repo "${GITHUB_REPOSITORY}" \
+              --comment "Auto-closed: \`${BLOOD_TAG}\` passed build + tests in ${RUN_URL}."
+          fi
+
+  alert-failure:
+    needs: [check, verify-new-release]
+    if: needs.check.outputs.changed == 'true' && needs.verify-new-release.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update failure issue (deduped by Blood tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_TAG: ${{ needs.check.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Blood ${BLOOD_TAG}: compatibility check failed"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
+          body="Automated build/test check against \`anomalyco/blood\` \`${BLOOD_TAG}\` failed.
+
+          - Run: ${RUN_URL}
+          - Rule: \`TESTED_BLOOD_VERSION\` stays pinned until a green run auto-promotes and closes this issue."
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body "${body}"
+          fi

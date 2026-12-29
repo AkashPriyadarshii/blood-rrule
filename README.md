@@ -7,16 +7,20 @@
 Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (`librrule.so` / `librrule.dylib`) and WebAssembly (`rrule.wasm`) with zero runtime dependencies.
 
 <p>
+  <a href="https://github.com/AkashPriyadarshii/blood-rrule/actions/workflows/ci.yml"><img src="https://github.com/AkashPriyadarshii/blood-rrule/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://awesome-blood.pages.dev/projects/AkashPriyadarshii/blood-rrule"><img src="https://awesome-blood.pages.dev/badges/AkashPriyadarshii/blood-rrule.svg" alt="Awesome Blood Verified" /></a>
+  <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/v/release/AkashPriyadarshii/blood-rrule?include_prereleases&style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/downloads/AkashPriyadarshii/blood-rrule/total?style=flat-square" alt="GitHub Downloads" /></a>
   <img src="https://img.shields.io/badge/Blood-0.0.26-b91c1c?style=flat-square" alt="Blood 0.0.26" />
   <img src="https://img.shields.io/badge/Spec-RFC%205545-1d4ed8?style=flat-square" alt="RFC 5545" />
   <img src="https://img.shields.io/badge/caps-%5B%5D-0f766e?style=flat-square" alt="caps: []" />
   <img src="https://img.shields.io/badge/WASM-23%20KB%20(0%20imports)-7c3aed?style=flat-square" alt="WASM: 23 KB (0 imports)" />
-  <img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="License: MIT" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="License: MIT" /></a>
 </p>
 
 </div>
 
-> **Pre-alpha & non-affiliation:** `blood-rrule` is pre-alpha (`0.1.0`) targeting Blood `v0.0.26`. Verified locally on Linux `aarch64` (`librrule.so`: `99 KB`, `rrule.wasm`: `23 KB`, `0` WASM imports, `14/14` RFC 5545 vectors passing on BOTH native Python `ctypes` and Node WASM). This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
+> **Pre-alpha & non-affiliation:** `blood-rrule` is pre-alpha (`0.2.0`) targeting Blood `v0.0.26` and has not yet been published to PyPI or npm (download prebuilt binaries and checksums from [GitHub Releases](https://github.com/AkashPriyadarshii/blood-rrule/releases)). Verified locally on Linux `aarch64` (`librrule.so`: `99 KB`, `rrule.wasm`: `23 KB`, `0` WASM imports, `14/14` RFC 5545 vectors passing on BOTH native Python `ctypes` and Node WASM). This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
 
 ## Supported RFC 5545 Parts
 
@@ -64,6 +68,17 @@ Reproduce (requires `python-dateutil` installed in the active Python environment
 ```bash
 python3 bench/benchmark.py
 ```
+
+## Prebuilt Release Artifacts
+
+Every tagged `v*.*.*` release builds and attaches verified binaries via [`.github/workflows/release.yml`](.github/workflows/release.yml):
+
+- Linux `x86_64`: `librrule.so` + `rrule.h`
+- macOS `arm64`: `librrule.dylib` + `rrule.h`
+- WebAssembly (`wasm32-unknown-unknown`, `0` imports): `rrule.wasm`
+- Checksums: `SHA256SUMS.txt`
+
+Download from [GitHub Releases](https://github.com/AkashPriyadarshii/blood-rrule/releases). PyPI and npm packages are not published yet.
 
 ## Build
 
