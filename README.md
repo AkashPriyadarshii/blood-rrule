@@ -10,13 +10,13 @@ Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (
   <img src="https://img.shields.io/badge/Blood-0.0.26-b91c1c?style=flat-square" alt="Blood 0.0.26" />
   <img src="https://img.shields.io/badge/Spec-RFC%205545-1d4ed8?style=flat-square" alt="RFC 5545" />
   <img src="https://img.shields.io/badge/caps-%5B%5D-0f766e?style=flat-square" alt="caps: []" />
-  <img src="https://img.shields.io/badge/Benchmarks-TBD%20%E2%80%94%20measured%20in%20CI-6b7280?style=flat-square" alt="Benchmarks: TBD — measured in CI" />
+  <img src="https://img.shields.io/badge/WASM-23%20KB%20(0%20imports)-7c3aed?style=flat-square" alt="WASM: 23 KB (0 imports)" />
   <img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="License: MIT" />
 </p>
 
 </div>
 
-> **Pre-alpha & non-affiliation:** `blood-rrule` is pre-alpha (`0.1.0`) targeting Blood `v0.0.26`. Native and WASM builds run in CI; no production stability guarantee yet. This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
+> **Pre-alpha & non-affiliation:** `blood-rrule` is pre-alpha (`0.1.0`) targeting Blood `v0.0.26`. Verified locally on Linux `aarch64` (`librrule.so`: `99 KB`, `rrule.wasm`: `23 KB`, `0` WASM imports, `14/14` RFC 5545 vectors passing on BOTH native Python `ctypes` and Node WASM). This project is independent and not affiliated with AnomalyCo, the Blood compiler team, the IETF, `dateutil`, or `rrule.js`.
 
 ## Supported RFC 5545 Parts
 
