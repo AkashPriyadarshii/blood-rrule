@@ -127,7 +127,7 @@ jobs:
             esac
             gh release create "${TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "${TAG} — blood-rrule" \
+              --title "${TAG}: blood-rrule" \
               --generate-notes \
               "${flag}" \
               release-assets/*

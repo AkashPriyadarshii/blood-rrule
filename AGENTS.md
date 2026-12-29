@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project: `blood-rrule` — pure Blood RFC 5545 recurrence rule (`RRULE`) engine.
+Project: `blood-rrule`: pure Blood RFC 5545 recurrence rule (`RRULE`) engine.
 Targets: native C-ABI (`cdylib` + header for Python `ctypes`) and `wasm32-unknown-unknown` (`cdylib` for JS/npm).
 
 ## Commands

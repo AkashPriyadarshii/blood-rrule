@@ -56,8 +56,8 @@ Additional invariants: duplicate keys are rejected, leap-day yearly rules (`2024
 |---|---|---|
 | Runtime deps | Zero | Python/JS ecosystem |
 | Targets | Native C-ABI + `rrule.wasm` | Python / JavaScript |
-| Spec coverage | Core `RRULE` subset listed above | Full RFC 5545 (`RDATE`, `EXDATE`, `BYSETPOS`, `HOURLY`–`SECONDLY`, timezones) |
-| Benchmarks | 12.1x–19.3x native / 10.6x–39.1x WASM vs `python-dateutil` (see below) | Mature, widely benchmarked |
+| Spec coverage | Core `RRULE` subset listed above | Full RFC 5545 (`RDATE`, `EXDATE`, `BYSETPOS`, `HOURLY`-`SECONDLY`, timezones) |
+| Benchmarks | 12.1x-19.3x native / 10.6x-39.1x WASM vs `python-dateutil` (see below) | Mature, widely benchmarked |
 
 Use `dateutil.rrule` or `rrule.js` when you need full RFC 5545 coverage, timezone transitions, or sub-daily frequencies today. Use `blood-rrule` when you want a small, dependency-free core engine across C-ABI, Python (`ctypes`), and WASM.
 
