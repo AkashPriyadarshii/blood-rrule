@@ -12,5 +12,5 @@ Targets: native C-ABI (`cdylib` + header for Python `ctypes`) and `wasm32-unknow
 ## Blood v0.0.26 Conventions
 - Package metadata and exported C-ABI `symbols` live in `package.blood`.
 - `@export("name")` functions are non-generic and must not use `fails`.
-- Use immutable `let` bindings and `@derive(Copy)` structs.
+- Use default-mutable `let` bindings (no `let mut`) and `@derive(Copy)` structs.
 - Zero external dependencies. No placeholder stubs or speculative abstractions.

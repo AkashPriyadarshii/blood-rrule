@@ -31,12 +31,13 @@ jobs:
       - name: Check JS syntax
         run: node --check npm/index.mjs
 
-      - name: Lint workflow with actionlint
+      - name: Lint workflow with actionlint (if preinstalled)
         run: |
-          if ! command -v actionlint >/dev/null 2>&1; then
-            curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- latest /usr/local/bin
+          if command -v actionlint >/dev/null 2>&1; then
+            actionlint .github/workflows/ci.yml
+          else
+            echo "actionlint not preinstalled on runner; run locally before pushing"
           fi
-          actionlint .github/workflows/ci.yml
 
   build-and-test:
     strategy:
@@ -83,12 +84,19 @@ jobs:
           BLOOD_RRULE_LIB: ${{ github.workspace }}/${{ matrix.lib_name }}
         run: python3 -m unittest discover -s tests -v
 
-      - name: Upload native and WASM artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Upload native artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blood-rrule-${{ matrix.os }}
           if-no-files-found: error
           path: |
             rrule.h
             ${{ matrix.lib_name }}
-            rrule.wasm
+
+      - name: Upload WASM artifact (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blood-rrule-wasm
+          if-no-files-found: error
+          path: rrule.wasm

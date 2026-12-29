@@ -133,7 +133,7 @@ export async function loadRrule(source) {
           outPtr,
           bufSize
         );
-        if (written < 0) {
+        if (!Number.isInteger(written) || written < 0) {
           throw new Error(`blood-rrule error code: ${written}`);
         }
         if (written > bufSize) {
