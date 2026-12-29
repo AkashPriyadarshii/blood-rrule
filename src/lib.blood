@@ -164,15 +164,15 @@ fn is_digit(b: u8) -> bool {
 }
 
 fn digit_val(b: u8) -> i32 {
-    (b - 48) as i32
+    (b - 48).to_i32()
 }
 
-fn slice_eq(buf: [u8], start: usize, end: usize, lit: [u8]) -> bool {
+fn slice_eq(buf: [u8], start: u64, end: u64, lit: [u8]) -> bool {
     let seg_len = end - start;
     if seg_len != lit.len() {
         return false;
     }
-    let idx: usize = 0;
+    let idx: u64 = 0;
     while idx < lit.len() {
         if buf[start + idx] != lit[idx] {
             return false;
@@ -182,18 +182,18 @@ fn slice_eq(buf: [u8], start: usize, end: usize, lit: [u8]) -> bool {
     true
 }
 
-fn find_byte(buf: [u8], start: usize, end: usize, target: u8) -> i32 {
+fn find_byte(buf: [u8], start: u64, end: u64, target: u8) -> i32 {
     let pos = start;
     while pos < end {
         if buf[pos] == target {
-            return pos as i32;
+            return pos.to_i32();
         }
         pos = pos + 1;
     }
     -1
 }
 
-fn parse_uint(buf: [u8], start: usize, end: usize) -> i32 {
+fn parse_uint(buf: [u8], start: u64, end: u64) -> i32 {
     if start >= end {
         return -1;
     }
@@ -214,7 +214,7 @@ fn parse_uint(buf: [u8], start: usize, end: usize) -> i32 {
     acc
 }
 
-fn parse_signed_int(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+fn parse_signed_int(buf: [u8], start: u64, end: u64) -> (bool, i32) {
     if start >= end {
         return (false, 0);
     }
@@ -265,7 +265,7 @@ fn days_in_year(year: i32) -> i32 {
 }
 
 // Returns 0=MO, 1=TU, 2=WE, 3=TH, 4=FR, 5=SA, 6=SU, or -1 if invalid.
-fn parse_weekday_code(buf: [u8], start: usize, end: usize) -> i32 {
+fn parse_weekday_code(buf: [u8], start: u64, end: u64) -> i32 {
     if end - start != 2 {
         return -1;
     }
@@ -281,7 +281,7 @@ fn parse_weekday_code(buf: [u8], start: usize, end: usize) -> i32 {
     -1
 }
 
-fn parse_freq(buf: [u8], start: usize, end: usize) -> i32 {
+fn parse_freq(buf: [u8], start: u64, end: u64) -> i32 {
     if slice_eq(buf, start, end, b"DAILY") { return FREQ_DAILY; }
     if slice_eq(buf, start, end, b"WEEKLY") { return FREQ_WEEKLY; }
     if slice_eq(buf, start, end, b"MONTHLY") { return FREQ_MONTHLY; }
@@ -289,7 +289,7 @@ fn parse_freq(buf: [u8], start: usize, end: usize) -> i32 {
     0
 }
 
-fn parse_datetime(buf: [u8], start: usize, end: usize) -> (bool, DateTime) {
+fn parse_datetime(buf: [u8], start: u64, end: u64) -> (bool, DateTime) {
     let n = end - start;
     if n != 8 && n != 15 && n != 16 {
         return (false, empty_datetime());
@@ -345,7 +345,7 @@ fn parse_datetime(buf: [u8], start: usize, end: usize) -> (bool, DateTime) {
     })
 }
 
-fn validate_byday_item(buf: [u8], start: usize, end: usize) -> (bool, i32, i32) {
+fn validate_byday_item(buf: [u8], start: u64, end: u64) -> (bool, i32, i32) {
     let n = end - start;
     if n < 2 {
         return (false, 0, 0);
@@ -364,7 +364,7 @@ fn validate_byday_item(buf: [u8], start: usize, end: usize) -> (bool, i32, i32) 
     (true, ord, wd)
 }
 
-fn parse_byday_list(buf: [u8], start: usize, end: usize, state: RuleState) -> (bool, RuleState) {
+fn parse_byday_list(buf: [u8], start: u64, end: u64, state: RuleState) -> (bool, RuleState) {
     let pos = start;
     let cur = state;
     if pos >= end {
@@ -372,7 +372,7 @@ fn parse_byday_list(buf: [u8], start: usize, end: usize, state: RuleState) -> (b
     }
     while pos < end {
         let comma = find_byte(buf, pos, end, 44); // ','
-        let seg_end = if comma < 0 { end } else { comma as usize };
+        let seg_end = if comma < 0 { end } else { comma.to_u64() };
         let (ok, ord, wd) = validate_byday_item(buf, pos, seg_end);
         if !ok {
             return (false, cur);
@@ -396,7 +396,7 @@ fn parse_byday_list(buf: [u8], start: usize, end: usize, state: RuleState) -> (b
     (false, cur)
 }
 
-fn parse_bymonthday_list(buf: [u8], start: usize, end: usize) -> (bool, i32, i32) {
+fn parse_bymonthday_list(buf: [u8], start: u64, end: u64) -> (bool, i32, i32) {
     let pos = start;
     let pos_mask: i32 = 0;
     let neg_mask: i32 = 0;
@@ -405,7 +405,7 @@ fn parse_bymonthday_list(buf: [u8], start: usize, end: usize) -> (bool, i32, i32
     }
     while pos < end {
         let comma = find_byte(buf, pos, end, 44);
-        let seg_end = if comma < 0 { end } else { comma as usize };
+        let seg_end = if comma < 0 { end } else { comma.to_u64() };
         let (ok, val) = parse_signed_int(buf, pos, seg_end);
         if !ok || val == 0 || val < -31 || val > 31 {
             return (false, 0, 0);
@@ -426,7 +426,7 @@ fn parse_bymonthday_list(buf: [u8], start: usize, end: usize) -> (bool, i32, i32
     (false, 0, 0)
 }
 
-fn parse_bymonth_list(buf: [u8], start: usize, end: usize) -> (bool, i32) {
+fn parse_bymonth_list(buf: [u8], start: u64, end: u64) -> (bool, i32) {
     let pos = start;
     let mask: i32 = 0;
     if pos >= end {
@@ -434,7 +434,7 @@ fn parse_bymonth_list(buf: [u8], start: usize, end: usize) -> (bool, i32) {
     }
     while pos < end {
         let comma = find_byte(buf, pos, end, 44);
-        let seg_end = if comma < 0 { end } else { comma as usize };
+        let seg_end = if comma < 0 { end } else { comma.to_u64() };
         let val = parse_uint(buf, pos, seg_end);
         if val < 1 || val > 12 {
             return (false, 0);
@@ -453,10 +453,10 @@ fn parse_bymonth_list(buf: [u8], start: usize, end: usize) -> (bool, i32) {
 
 fn apply_part(
     buf: [u8],
-    key_start: usize,
-    key_end: usize,
-    val_start: usize,
-    val_end: usize,
+    key_start: u64,
+    key_end: u64,
+    val_start: u64,
+    val_end: u64,
     state: RuleState,
 ) -> (i32, RuleState) {
     if slice_eq(buf, key_start, key_end, b"FREQ") {
@@ -553,7 +553,7 @@ fn apply_part(
     (ERR_UNKNOWN_PART, state)
 }
 
-fn strip_rrule_prefix(buf: [u8]) -> usize {
+fn strip_rrule_prefix(buf: [u8]) -> u64 {
     if buf.len() >= 6 && slice_eq(buf, 0, 6, b"RRULE:") {
         6
     } else {
@@ -570,16 +570,16 @@ fn parse_rule(buf: [u8]) -> (i32, RuleState) {
     let state = default_rule();
     while pos < end {
         let semi = find_byte(buf, pos, end, 59); // ';'
-        let seg_end = if semi < 0 { end } else { semi as usize };
+        let seg_end = if semi < 0 { end } else { semi.to_u64() };
         let eq = find_byte(buf, pos, seg_end, 61); // '='
-        if eq < 0 || eq as usize == pos || (eq as usize) + 1 >= seg_end {
+        if eq < 0 || eq.to_u64() == pos || eq.to_u64() + 1 >= seg_end {
             return (ERR_BAD_SYNTAX, state);
         }
         let (err, next_state) = apply_part(
             buf,
             pos,
-            eq as usize,
-            (eq as usize) + 1,
+            eq.to_u64(),
+            eq.to_u64() + 1,
             seg_end,
             state,
         );
@@ -741,22 +741,22 @@ fn matches_byday_in_year(year: i32, month: i32, day: i32, rule: RuleState) -> bo
     false
 }
 
-fn write_digits2(mut out: [u8], pos: usize, v: i32) -> usize {
-    out[pos] = (48 + (v / 10) % 10) as u8;
-    out[pos + 1] = (48 + (v % 10)) as u8;
+fn write_digits2(mut out: [u8], pos: u64, v: i32) -> u64 {
+    out[pos] = (48 + (v / 10) % 10).to_u8();
+    out[pos + 1] = (48 + (v % 10)).to_u8();
     pos + 2
 }
 
-fn write_digits4(mut out: [u8], pos: usize, v: i32) -> usize {
-    out[pos] = (48 + (v / 1000) % 10) as u8;
-    out[pos + 1] = (48 + (v / 100) % 10) as u8;
-    out[pos + 2] = (48 + (v / 10) % 10) as u8;
-    out[pos + 3] = (48 + (v % 10)) as u8;
+fn write_digits4(mut out: [u8], pos: u64, v: i32) -> u64 {
+    out[pos] = (48 + (v / 1000) % 10).to_u8();
+    out[pos + 1] = (48 + (v / 100) % 10).to_u8();
+    out[pos + 2] = (48 + (v / 10) % 10).to_u8();
+    out[pos + 3] = (48 + (v % 10)).to_u8();
     pos + 4
 }
 
-fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
-    let needed = if dt.has_time {
+fn write_datetime(mut out: [u8], pos: u64, dt: DateTime) -> i32 {
+    let needed: u64 = if dt.has_time {
         if dt.is_utc { 16 } else { 15 }
     } else {
         8
@@ -768,7 +768,7 @@ fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
     let p2 = write_digits2(mut out, p1, dt.month);
     let p3 = write_digits2(mut out, p2, dt.day);
     if !dt.has_time {
-        return p3 as i32;
+        return p3.to_i32();
     }
     out[p3] = 84; // 'T'
     let p4 = write_digits2(mut out, p3 + 1, dt.hour);
@@ -776,16 +776,16 @@ fn write_datetime(mut out: [u8], pos: usize, dt: DateTime) -> i32 {
     let p6 = write_digits2(mut out, p5, dt.second);
     if dt.is_utc {
         out[p6] = 90; // 'Z'
-        return (p6 + 1) as i32;
+        return (p6 + 1).to_i32();
     }
-    p6 as i32
+    p6.to_i32()
 }
 
 fn emit_candidate(
     cand: DateTime,
     emitted: i32,
     mut out: [u8],
-    pos: usize,
+    pos: u64,
 ) -> (i32, i32) {
     let sep_pos = if emitted > 0 {
         if pos >= out.len() {
@@ -809,15 +809,15 @@ fn expand_daily(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) 
     let cur_days = start_days;
     let emitted: i32 = 0;
     let steps: i32 = 0;
-    let pos: usize = 0;
+    let pos: u64 = 0;
     while emitted < limit && steps < MAX_STEPS {
         if cur_days > max_days {
-            return pos as i32;
+            return pos.to_i32();
         }
         let (y, m, d) = civil_from_days(cur_days);
         let cand = make_candidate(start_dt, y, m, d);
         if rule.has_until && !dt_le(cand, rule.until) {
-            return pos as i32;
+            return pos.to_i32();
         }
         let dim = days_in_month(y, m);
         let wd = weekday_of_days(cur_days);
@@ -829,16 +829,16 @@ fn expand_daily(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) 
             if after < 0 {
                 return after;
             }
-            pos = after as usize;
+            pos = after.to_u64();
             emitted = next_emitted;
         }
         if rule.interval > max_days - cur_days {
-            return pos as i32;
+            return pos.to_i32();
         }
         cur_days = cur_days + rule.interval;
         steps = steps + 1;
     }
-    pos as i32
+    pos.to_i32()
 }
 
 fn expand_weekly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
@@ -853,25 +853,25 @@ fn expand_weekly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
     let week_stride = rule.interval * 7;
     let emitted: i32 = 0;
     let steps: i32 = 0;
-    let pos: usize = 0;
+    let pos: u64 = 0;
     while emitted < limit && steps < MAX_STEPS {
         if week_start > max_days {
-            return pos as i32;
+            return pos.to_i32();
         }
         let d_off: i32 = 0;
         while d_off < 7 && emitted < limit {
             if d_off > max_days - week_start {
-                return pos as i32;
+                return pos.to_i32();
             }
             let cand_days = week_start + d_off;
             if cand_days >= start_days {
                 let (y, m, d) = civil_from_days(cand_days);
                 if y > MAX_YEAR {
-                    return pos as i32;
+                    return pos.to_i32();
                 }
                 let cand = make_candidate(start_dt, y, m, d);
                 if rule.has_until && !dt_le(cand, rule.until) {
-                    return pos as i32;
+                    return pos.to_i32();
                 }
                 let wd = weekday_of_days(cand_days);
                 let day_ok = if rule.has_byday {
@@ -885,19 +885,19 @@ fn expand_weekly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
                     if after < 0 {
                         return after;
                     }
-                    pos = after as usize;
+                    pos = after.to_u64();
                     emitted = next_emitted;
                 }
             }
             d_off = d_off + 1;
         }
         if week_stride > max_days - week_start {
-            return pos as i32;
+            return pos.to_i32();
         }
         week_start = week_start + week_stride;
         steps = steps + 1;
     }
-    pos as i32
+    pos.to_i32()
 }
 
 fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
@@ -907,15 +907,15 @@ fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]
     let max_months = MAX_YEAR * 12 + 11;
     let emitted: i32 = 0;
     let steps: i32 = 0;
-    let pos: usize = 0;
+    let pos: u64 = 0;
     while emitted < limit && steps < MAX_STEPS {
         if total_months > max_months {
-            return pos as i32;
+            return pos.to_i32();
         }
         let y = total_months / 12;
         let m = (total_months % 12) + 1;
         if y > MAX_YEAR {
-            return pos as i32;
+            return pos.to_i32();
         }
         if matches_bymonth(m, rule) {
             let dim = days_in_month(y, m);
@@ -926,13 +926,13 @@ fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]
                     if cand_days >= start_days {
                         let cand = make_candidate(start_dt, y, m, anchor_day);
                         if rule.has_until && !dt_le(cand, rule.until) {
-                            return pos as i32;
+                            return pos.to_i32();
                         }
                         let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
                         if after < 0 {
                             return after;
                         }
-                        pos = after as usize;
+                        pos = after.to_u64();
                         emitted = next_emitted;
                     }
                 }
@@ -943,7 +943,7 @@ fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]
                     if cand_days >= start_days {
                         let cand = make_candidate(start_dt, y, m, d);
                         if rule.has_until && !dt_le(cand, rule.until) {
-                            return pos as i32;
+                            return pos.to_i32();
                         }
                         if matches_bymonthday(d, dim, rule)
                             && matches_byday_in_month(y, m, d, dim, rule)
@@ -952,7 +952,7 @@ fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]
                             if after < 0 {
                                 return after;
                             }
-                            pos = after as usize;
+                            pos = after.to_u64();
                             emitted = next_emitted;
                         }
                     }
@@ -961,12 +961,12 @@ fn expand_monthly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]
             }
         }
         if rule.interval > max_months - total_months {
-            return pos as i32;
+            return pos.to_i32();
         }
         total_months = total_months + rule.interval;
         steps = steps + 1;
     }
-    pos as i32
+    pos.to_i32()
 }
 
 fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8]) -> i32 {
@@ -976,10 +976,10 @@ fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
     let y = start_dt.year;
     let emitted: i32 = 0;
     let steps: i32 = 0;
-    let pos: usize = 0;
+    let pos: u64 = 0;
     while emitted < limit && steps < MAX_STEPS {
         if y > MAX_YEAR {
-            return pos as i32;
+            return pos.to_i32();
         }
         let m: i32 = 1;
         while m <= 12 && emitted < limit {
@@ -999,13 +999,13 @@ fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
                         if cand_days >= start_days {
                             let cand = make_candidate(start_dt, y, m, anchor_day);
                             if rule.has_until && !dt_le(cand, rule.until) {
-                                return pos as i32;
+                                return pos.to_i32();
                             }
                             let (after, next_emitted) = emit_candidate(cand, emitted, mut out, pos);
                             if after < 0 {
                                 return after;
                             }
-                            pos = after as usize;
+                            pos = after.to_u64();
                             emitted = next_emitted;
                         }
                     }
@@ -1016,7 +1016,7 @@ fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
                         if cand_days >= start_days {
                             let cand = make_candidate(start_dt, y, m, d);
                             if rule.has_until && !dt_le(cand, rule.until) {
-                                return pos as i32;
+                                return pos.to_i32();
                             }
                             let day_ok = if rule.has_bymonth {
                                 matches_byday_in_month(y, m, d, dim, rule)
@@ -1028,7 +1028,7 @@ fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
                                 if after < 0 {
                                     return after;
                                 }
-                                pos = after as usize;
+                                pos = after.to_u64();
                                 emitted = next_emitted;
                             }
                         }
@@ -1039,12 +1039,12 @@ fn expand_yearly(start_dt: DateTime, rule: RuleState, limit: i32, mut out: [u8])
             m = m + 1;
         }
         if rule.interval > MAX_YEAR - y {
-            return pos as i32;
+            return pos.to_i32();
         }
         y = y + rule.interval;
         steps = steps + 1;
     }
-    pos as i32
+    pos.to_i32()
 }
 
 @export("rrule_validate")

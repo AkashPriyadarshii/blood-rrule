@@ -60,13 +60,6 @@ class RRuleError(ValueError):
     """Raised when an RFC 5545 recurrence rule or call fails."""
 
 
-class _BloodSlice(ctypes.Structure):
-    _fields_ = [
-        ("ptr", ctypes.c_void_p),
-        ("len", ctypes.c_size_t),
-    ]
-
-
 def _encode_ascii(value: str, field_name: str) -> bytes:
     if not isinstance(value, str):
         raise RRuleError(f"{field_name} must be a string")
@@ -76,9 +69,13 @@ def _encode_ascii(value: str, field_name: str) -> bytes:
         raise RRuleError(f"{field_name} must contain ASCII characters only") from exc
 
 
-def _make_slice(data: bytes | bytearray) -> tuple[_BloodSlice, Any]:
-    buf = ctypes.create_string_buffer(bytes(data), len(data))
-    return _BloodSlice(ctypes.cast(buf, ctypes.c_void_p), len(data)), buf
+def _make_buf(data: bytes | bytearray) -> tuple[ctypes.c_void_p, int, Any]:
+    raw = bytes(data)
+    length = len(raw)
+    if length == 0:
+        return ctypes.c_void_p(0), 0, None
+    buf = ctypes.create_string_buffer(raw, length)
+    return ctypes.cast(buf, ctypes.c_void_p), length, buf
 
 
 def _validate_calendar_datetime(value: str) -> bool:
@@ -134,11 +131,38 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
             "or set BLOOD_RRULE_LIB."
         )
     lib = ctypes.CDLL(str(target))
-    lib.rrule_validate.argtypes = [_BloodSlice]
+    lib.rrule_validate.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
     lib.rrule_validate.restype = ctypes.c_int32
-    lib.rrule_expand.argtypes = [_BloodSlice, _BloodSlice, ctypes.c_int32, _BloodSlice]
+    lib.rrule_expand.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+    ]
     lib.rrule_expand.restype = ctypes.c_int32
+    if hasattr(lib, "blood_last_trap_code"):
+        lib.blood_last_trap_code.argtypes = []
+        lib.blood_last_trap_code.restype = ctypes.c_int32
+    if hasattr(lib, "blood_last_trap_msg"):
+        lib.blood_last_trap_msg.argtypes = []
+        lib.blood_last_trap_msg.restype = ctypes.c_char_p
     return lib
+
+
+def _check_trap(lib: ctypes.CDLL) -> None:
+    if not hasattr(lib, "blood_last_trap_code"):
+        return
+    code = int(lib.blood_last_trap_code())
+    if code != 0:
+        msg = f"blood trap code {code}"
+        if hasattr(lib, "blood_last_trap_msg"):
+            raw = lib.blood_last_trap_msg()
+            if raw:
+                msg = f"{msg}: {raw.decode('utf-8', errors='replace')}"
+        raise RRuleError(msg)
 
 
 def _strip_prefix(rule: str) -> str:
@@ -249,8 +273,11 @@ def validate(
         rule_bytes = _encode_ascii(rule, "rule")
     except RRuleError:
         return False
-    rule_slice, _rule_buf = _make_slice(rule_bytes)
-    return int(lib.rrule_validate(rule_slice)) == 0
+    rule_ptr, rule_len, _rule_buf = _make_buf(rule_bytes)
+    rc = int(lib.rrule_validate(rule_ptr, rule_len))
+    if rc == 0:
+        _check_trap(lib)
+    return rc == 0
 
 
 def expand(
@@ -269,11 +296,23 @@ def expand(
     rule_bytes = _encode_ascii(rule, "rule")
     dt_bytes = _encode_ascii(dtstart, "dtstart")
     native = lib if lib is not None else load_library()
-    rule_slice, _rule_buf = _make_slice(rule_bytes)
-    dt_slice, _dt_buf = _make_slice(dt_bytes)
+    rule_ptr, rule_len, _rule_buf = _make_buf(rule_bytes)
+    dt_ptr, dt_len, _dt_buf = _make_buf(dt_bytes)
     out_buf = ctypes.create_string_buffer(buf_size)
-    out_slice = _BloodSlice(ctypes.cast(out_buf, ctypes.c_void_p), buf_size)
-    written = int(native.rrule_expand(rule_slice, dt_slice, max_count, out_slice))
+    out_ptr = ctypes.cast(out_buf, ctypes.c_void_p)
+    written = int(
+        native.rrule_expand(
+            rule_ptr,
+            rule_len,
+            dt_ptr,
+            dt_len,
+            max_count,
+            out_ptr,
+            buf_size,
+        )
+    )
+    if written == 0:
+        _check_trap(native)
     if written < 0:
         msg = _ERROR_MESSAGES.get(written, f"blood-rrule error {written}")
         raise RRuleError(msg)

@@ -32,7 +32,14 @@ export async function loadRrule(source) {
     result = await WebAssembly.instantiate(bytes, {});
   }
 
-  const { memory, blood_alloc, blood_free, rrule_validate, rrule_expand } = result.instance.exports;
+  const {
+    memory,
+    __wasm_call_ctors,
+    blood_alloc,
+    blood_free,
+    rrule_validate,
+    rrule_expand,
+  } = result.instance.exports;
   if (!(memory instanceof WebAssembly.Memory)) {
     throw new Error("blood-rrule WASM module must export linear `memory`");
   }
@@ -45,12 +52,15 @@ export async function loadRrule(source) {
         "(refusing to write at linear memory offset 0 to avoid corrupting guest memory)"
     );
   }
+  if (typeof __wasm_call_ctors === "function") {
+    __wasm_call_ctors();
+  }
 
   function allocAndWrite(bytes) {
     const size = bytes.length > 0 ? bytes.length : 1;
-    const ptr = blood_alloc(size);
-    if (!Number.isInteger(ptr) || ptr <= 0) {
-      throw new Error(`blood_alloc(${size}) returned invalid pointer: ${ptr}`);
+    const ptr = blood_alloc(size, 16) >>> 0;
+    if (ptr === 0) {
+      throw new Error(`blood_alloc(${size}, 16) returned NULL`);
     }
     if (ptr + bytes.length > memory.buffer.byteLength) {
       blood_free(ptr, size);
@@ -64,9 +74,9 @@ export async function loadRrule(source) {
   }
 
   function allocBuffer(size) {
-    const ptr = blood_alloc(size);
-    if (!Number.isInteger(ptr) || ptr <= 0) {
-      throw new Error(`blood_alloc(${size}) returned invalid pointer: ${ptr}`);
+    const ptr = blood_alloc(size, 16) >>> 0;
+    if (ptr === 0) {
+      throw new Error(`blood_alloc(${size}, 16) returned NULL`);
     }
     if (ptr + size > memory.buffer.byteLength) {
       blood_free(ptr, size);

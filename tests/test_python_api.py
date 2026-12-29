@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -170,6 +171,77 @@ class TestPythonWrapper(unittest.TestCase):
             blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101", max_count=2_147_483_648)
         with self.assertRaises(blood_rrule.RRuleError):
             blood_rrule.expand("FREQ=DAILY;COUNT=1", "20260101", buf_size=0)
+
+
+@unittest.skipUnless(
+    os.environ.get("BLOOD_RRULE_LIB"),
+    "BLOOD_RRULE_LIB not set; skipping live native librrule.so tests",
+)
+class TestNativeVectors(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.lib_path = os.environ["BLOOD_RRULE_LIB"]
+        cls.lib = blood_rrule.load_library(cls.lib_path)
+        cls.vectors = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
+
+    def test_all_14_rfc5545_vectors_live(self) -> None:
+        self.assertEqual(len(self.vectors), 14)
+        for vec in self.vectors:
+            with self.subTest(vector=vec["id"]):
+                if vec["valid"]:
+                    self.assertTrue(
+                        blood_rrule.validate(vec["rrule"], lib=self.lib),
+                        f"expected valid for {vec['id']}: {vec['rrule']}",
+                    )
+                    actual = blood_rrule.expand(
+                        vec["rrule"],
+                        vec["dtstart"],
+                        lib=self.lib,
+                    )
+                    self.assertEqual(actual, vec["expected"])
+                else:
+                    self.assertFalse(
+                        blood_rrule.validate(vec["rrule"], lib=self.lib),
+                        f"expected invalid for {vec['id']}: {vec['rrule']}",
+                    )
+                    with self.assertRaises(blood_rrule.RRuleError):
+                        blood_rrule.expand(
+                            vec["rrule"],
+                            vec["dtstart"],
+                            lib=self.lib,
+                        )
+
+    def test_native_edge_cases(self) -> None:
+        self.assertFalse(blood_rrule.validate("", lib=self.lib))
+        self.assertFalse(blood_rrule.validate("RRULE:", lib=self.lib))
+        self.assertTrue(
+            blood_rrule.validate(
+                "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR;COUNT=6",
+                lib=self.lib,
+            )
+        )
+        self.assertEqual(
+            blood_rrule.expand(
+                "RRULE:FREQ=DAILY;COUNT=10",
+                "19970902T090000Z",
+                max_count=3,
+                lib=self.lib,
+            ),
+            ["19970902T090000Z", "19970903T090000Z", "19970904T090000Z"],
+        )
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.expand(
+                "FREQ=DAILY;COUNT=5",
+                "19970902T090000Z",
+                buf_size=8,
+                lib=self.lib,
+            )
+        with self.assertRaises(blood_rrule.RRuleError):
+            blood_rrule.expand(
+                "FREQ=DAILY;COUNT=2",
+                "not-a-date",
+                lib=self.lib,
+            )
 
 
 if __name__ == "__main__":
