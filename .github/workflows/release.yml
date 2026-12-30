@@ -43,10 +43,22 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Read TESTED_BLOOD_VERSION
+        id: blood-ver
+        run: |
+          set -euo pipefail
+          if [ -f TESTED_BLOOD_VERSION ]; then
+            ver="$(tr -d '[:space:]' < TESTED_BLOOD_VERSION)"
+          else
+            ver="0.0.26"
+          fi
+          test -n "${ver}"
+          echo "version=${ver}" >> "${GITHUB_OUTPUT}"
+
       - name: Setup Blood compiler
         uses: AkashPriyadarshii/setup-blood@09ba19e4dc30781f131f4a7201eb8b51a6a42633 # v0.1.1
         with:
-          version: "0.0.26"
+          version: ${{ steps.blood-ver.outputs.version }}
 
       - name: Build native cdylib and C header
         run: blood build rrule --release --emit cdylib --emit-header rrule.h -o "${{ matrix.lib_name }}"

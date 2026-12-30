@@ -118,7 +118,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Update TESTED_BLOOD_VERSION, README badge, and workflow pins
+      - name: Update TESTED_BLOOD_VERSION and README badge
         env:
           NEW_VERSION: ${{ needs.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -145,29 +145,11 @@ jobs:
           readme = readme.replace(f"Blood `v{old_ver}`", f"Blood `v{new_ver}`")
           readme = readme.replace(f"Blood `{old_ver}`", f"Blood `{new_ver}`")
           readme_path.write_text(readme, encoding="utf-8")
-
-          for wf_name in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
-              wf_path = pathlib.Path(wf_name)
-              if not wf_path.exists():
-                  continue
-              lines = wf_path.read_text(encoding="utf-8").splitlines(keepends=True)
-              in_setup_blood = False
-              out = []
-              for line in lines:
-                  if "AkashPriyadarshii/setup-blood@" in line:
-                      in_setup_blood = True
-                  elif in_setup_blood and re.match(r"^\s*-\s+name:|^\s*-\s+uses:", line):
-                      in_setup_blood = False
-                  if in_setup_blood and re.match(r"^\s*version:\s*['\"]?[^'\"\s]+['\"]?\s*$", line):
-                      line = re.sub(r"(version:\s*['\"]?)[^'\"\s]+(['\"]?)", rf"\g<1>{new_ver}\g<2>", line)
-                      in_setup_blood = False
-                  out.append(line)
-              wf_path.write_text("".join(out), encoding="utf-8")
           PY
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add TESTED_BLOOD_VERSION README.md .github/workflows/ci.yml .github/workflows/release.yml
+          git add TESTED_BLOOD_VERSION README.md
           promoted="false"
           if [ -n "$(git diff --cached --name-only)" ]; then
             git commit -m "chore(ci): verify and promote Blood v${NEW_VERSION} [skip ci]"
