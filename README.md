@@ -9,9 +9,11 @@ Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (
 <p>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/actions/workflows/ci.yml"><img src="https://github.com/AkashPriyadarshii/blood-rrule/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://awesome-blood.pages.dev/projects/AkashPriyadarshii/blood-rrule"><img src="https://awesome-blood.pages.dev/badges/AkashPriyadarshii/blood-rrule.svg" alt="Awesome Blood Verified" /></a>
+  <a href="https://bloodpkg.org/pkg/akashpriyadarshii/blood-rrule/"><img src="https://bloodpkg.org/badge/akashpriyadarshii/blood-rrule.svg" alt="BloodPkg" /></a>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/v/release/AkashPriyadarshii/blood-rrule?include_prereleases&style=flat-square" alt="Release" /></a>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/releases"><img src="https://img.shields.io/github/downloads/AkashPriyadarshii/blood-rrule/total?style=flat-square" alt="GitHub Downloads" /></a>
   <a href="https://github.com/AkashPriyadarshii/blood-rrule/stargazers"><img src="https://img.shields.io/github/stars/AkashPriyadarshii/blood-rrule?style=flat-square&label=stars" alt="Stars" /></a>
+  <br />
   <img src="https://img.shields.io/badge/Blood-0.0.26-b91c1c?style=flat-square" alt="Blood 0.0.26" />
   <img src="https://img.shields.io/badge/Spec-RFC%205545-1d4ed8?style=flat-square" alt="RFC 5545" />
   <img src="https://img.shields.io/badge/caps-%5B%5D-0f766e?style=flat-square" alt="caps: []" />
