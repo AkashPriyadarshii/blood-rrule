@@ -2,8 +2,6 @@
 
 # blood-rrule
 
-[![BloodPkg](https://bloodpkg.org/badge/akashpriyadarshii/blood-rrule.svg)](https://bloodpkg.org/pkg/akashpriyadarshii/blood-rrule/)
-
 **Zero-dependency RFC 5545 `RRULE` engine written in pure Blood (`v0.0.26`).**
 
 Like `dateutil.rrule` or `rrule.js`, compiled to a native C-ABI shared library (`librrule.so` / `librrule.dylib`) and WebAssembly (`rrule.wasm`) with zero runtime dependencies.
