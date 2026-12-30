@@ -109,11 +109,13 @@ jobs:
     permissions:
       contents: write
       issues: write
+      actions: write
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: true
 
       - name: Update TESTED_BLOOD_VERSION, README badge, and workflow pins
@@ -136,7 +138,8 @@ jobs:
 
           readme_path = pathlib.Path("README.md")
           readme = readme_path.read_text(encoding="utf-8")
-          readme = re.sub(r"(badge/Blood-)[^-]+(-)", rf"\g<1>{new_ver}\g<2>", readme)
+          badge_ver = new_ver.replace("-", "--")
+          readme = re.sub(r"(badge/Blood-).*?(-[0-9a-fA-F]{3,8}\?)", rf"\g<1>{badge_ver}\g<2>", readme)
           readme = re.sub(r'(alt="Blood )[^"]+(")', rf"\g<1>{new_ver}\g<2>", readme)
           readme = readme.replace(f"Blood (`v{old_ver}`)", f"Blood (`v{new_ver}`)")
           readme = readme.replace(f"Blood `v{old_ver}`", f"Blood `v{new_ver}`")
@@ -165,10 +168,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add TESTED_BLOOD_VERSION README.md .github/workflows/ci.yml .github/workflows/release.yml
+          promoted="false"
           if [ -n "$(git diff --cached --name-only)" ]; then
             git commit -m "chore(ci): verify and promote Blood v${NEW_VERSION} [skip ci]"
             for attempt in 1 2 3; do
               if git push origin HEAD:main; then
+                promoted="true"
                 break
               fi
               if [ "${attempt}" -eq 3 ]; then
@@ -181,17 +186,112 @@ jobs:
             echo "Already at ${NEW_VERSION}."
           fi
 
-          # Auto-close matching failure issue if a previous run failed on this tag.
+          # Auto-bump patch tag and dispatch release.yml only for stable Blood versions.
+          if [ "${promoted}" = "true" ] && printf '%s' "${NEW_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            latest_tag="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+            if [ -n "${latest_tag}" ]; then
+              next_tag="$(python3 -c 'import re,sys; m=re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", sys.argv[1]); print(f"v{m.group(1)}.{m.group(2)}.{int(m.group(3))+1}" if m else "")' "${latest_tag}")"
+              if [ -n "${next_tag}" ] && ! git rev-parse "${next_tag}" >/dev/null 2>&1; then
+                git tag -a "${next_tag}" -m "chore(release): ${next_tag} for Blood v${NEW_VERSION}"
+                git push origin "${next_tag}"
+                gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --raw-field tag="${next_tag}"
+              fi
+            fi
+          fi
+
           title="Blood ${BLOOD_TAG}: compatibility check failed"
-          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 --json number,title | jq -r --arg t "${title}" 'map(select(.title == $t)) | .[0].number // empty')"
           if [ -n "${existing}" ]; then
             gh issue close "${existing}" --repo "${GITHUB_REPOSITORY}" \
               --comment "Auto-closed: \`${BLOOD_TAG}\` passed build + tests in ${RUN_URL}."
           fi
 
+  try-rewrite:
+    needs: [check, verify-new-release]
+    if: always() && needs.check.outputs.changed == 'true' && needs.verify-new-release.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout main (no persisted credentials during build/test)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Blood compiler
+        uses: AkashPriyadarshii/setup-blood@09ba19e4dc30781f131f4a7201eb8b51a6a42633 # v0.1.1
+        with:
+          version: ${{ needs.check.outputs.version }}
+
+      - name: Ensure wasm-ld (lld) is available
+        run: |
+          if ! command -v wasm-ld >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends lld
+          fi
+
+      - name: Run deterministic blood rewrite and verify native + WASM builds
+        id: rewrite
+        env:
+          NEW_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          OLD_VERSION="$(tr -d '[:space:]' < TESTED_BLOOD_VERSION)"
+          branch="chore/blood-${NEW_VERSION}"
+          git checkout -B "${branch}"
+          if ! blood rewrite --to "${NEW_VERSION}" --from "${OLD_VERSION}" --apply --allow-dirty 2>&1; then
+            echo "::warning::blood rewrite exited non-zero; skipping auto-PR."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$(git status --porcelain -- src/ package.blood)" ]; then
+            echo "blood rewrite produced no source changes; skipping auto-PR."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          blood build rrule --release --emit cdylib --emit-header rrule.h -o librrule.so
+          BLOOD_RRULE_LIB="${GITHUB_WORKSPACE}/librrule.so" python3 -m unittest discover -s tests -v
+          blood build rrule --release --target wasm32-unknown-unknown --emit cdylib -o rrule.wasm
+          rm -f librrule.so rrule.h rrule.wasm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u -- src/ package.blood
+          git commit -m "chore(blood): auto-migrate ${OLD_VERSION} to ${NEW_VERSION}"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          echo "old_version=${OLD_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push rewrite branch and open PR
+        if: steps.rewrite.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.rewrite.outputs.branch }}
+          OLD_VERSION: ${{ steps.rewrite.outputs.old_version }}
+          NEW_VERSION: ${{ needs.check.outputs.version }}
+          BLOOD_TAG: ${{ needs.check.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin "${BRANCH}" || true
+          git push origin "${BRANCH}" --force-with-lease
+          pr_url="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "${pr_url}" ]; then
+            gh pr create --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --base main \
+              --title "chore(blood): auto-migrate to ${BLOOD_TAG}" \
+              --body "Deterministic \`blood rewrite --to ${NEW_VERSION} --from ${OLD_VERSION} --apply\` passed native build, Python RFC 5545 tests, and WASM build. Run: ${RUN_URL} (Note: PRs opened by \`GITHUB_TOKEN\` require manual CI re-run or review before merge.)"
+          fi
+
   alert-failure:
     needs: [check, verify-new-release]
-    if: needs.check.outputs.changed == 'true' && needs.verify-new-release.result == 'failure'
+    if: always() && (needs.check.result == 'failure' || (needs.check.outputs.changed == 'true' && needs.verify-new-release.result != 'success' && needs.verify-new-release.result != 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -201,14 +301,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BLOOD_TAG: ${{ needs.check.outputs.tag }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          VERIFY_RESULT: ${{ needs.verify-new-release.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title="Blood ${BLOOD_TAG}: compatibility check failed"
-          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
-          body="Automated build/test check against \`anomalyco/blood\` \`${BLOOD_TAG}\` failed.
+          tag_label="${BLOOD_TAG:-check}"
+          title="Blood ${tag_label}: compatibility check failed"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 --json number,title | jq -r --arg t "${title}" 'map(select(.title == $t)) | .[0].number // empty')"
+          body="Automated build/test check against \`anomalyco/blood\` \`${tag_label}\` ended with check=\`${CHECK_RESULT}\`, verify=\`${VERIFY_RESULT}\`.
 
           - Run: ${RUN_URL}
+          - Result: \`${VERIFY_RESULT}\` (if \`cancelled\`, likely a runner queue timeout; re-run workflow)
           - Rule: \`TESTED_BLOOD_VERSION\` stays pinned until a green run auto-promotes and closes this issue."
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
