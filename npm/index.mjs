@@ -87,6 +87,14 @@ export async function loadRrule(source) {
     return ptr;
   }
 
+  let retired = false;
+
+  function ensureActive() {
+    if (retired) {
+      throw new Error("Blood WASM instance was retired after a trap; recreate it with loadRrule().");
+    }
+  }
+
   return {
     /**
      * Validate an RFC 5545 RRULE string.
@@ -94,15 +102,28 @@ export async function loadRrule(source) {
      * @returns {boolean}
      */
     validate(rule) {
+      ensureActive();
       if (typeof rule !== "string") {
         throw new TypeError("rule must be a string");
       }
       const ruleBytes = encoder.encode(rule);
       const ruleAlloc = allocAndWrite(ruleBytes);
+      let trapped = false;
       try {
-        return rrule_validate(ruleAlloc.ptr, ruleAlloc.len) === 0;
+        try {
+          return rrule_validate(ruleAlloc.ptr, ruleAlloc.len) === 0;
+        } catch (err) {
+          if (err instanceof WebAssembly.RuntimeError) {
+            trapped = true;
+            retired = true;
+          }
+          throw err;
+        }
       } finally {
-        blood_free(ruleAlloc.ptr, ruleAlloc.size);
+        // Blood v0.0.27 retires freestanding wasm32 instances on trap; calling blood_free would re-trap.
+        if (!trapped) {
+          blood_free(ruleAlloc.ptr, ruleAlloc.size);
+        }
       }
     },
 
@@ -115,6 +136,7 @@ export async function loadRrule(source) {
      * @returns {string[]}
      */
     expand(rule, dtstart, maxCount = 100, bufSize = 16384) {
+      ensureActive();
       if (typeof rule !== "string") {
         throw new TypeError("rule must be a string");
       }
@@ -131,18 +153,28 @@ export async function loadRrule(source) {
       const ruleAlloc = allocAndWrite(encoder.encode(rule));
       let dtAlloc = null;
       let outPtr = 0;
+      let trapped = false;
       try {
         dtAlloc = allocAndWrite(encoder.encode(dtstart));
         outPtr = allocBuffer(bufSize);
-        const written = rrule_expand(
-          ruleAlloc.ptr,
-          ruleAlloc.len,
-          dtAlloc.ptr,
-          dtAlloc.len,
-          maxCount,
-          outPtr,
-          bufSize
-        );
+        let written;
+        try {
+          written = rrule_expand(
+            ruleAlloc.ptr,
+            ruleAlloc.len,
+            dtAlloc.ptr,
+            dtAlloc.len,
+            maxCount,
+            outPtr,
+            bufSize
+          );
+        } catch (err) {
+          if (err instanceof WebAssembly.RuntimeError) {
+            trapped = true;
+            retired = true;
+          }
+          throw err;
+        }
         if (!Number.isInteger(written) || written < 0) {
           throw new Error(`blood-rrule error code: ${written}`);
         }
@@ -160,13 +192,15 @@ export async function loadRrule(source) {
         const out = new Uint8Array(memory.buffer, outPtr, written);
         return decoder.decode(out).split("\n");
       } finally {
-        if (outPtr > 0) {
-          blood_free(outPtr, bufSize);
+        if (!trapped) {
+          if (outPtr > 0) {
+            blood_free(outPtr, bufSize);
+          }
+          if (dtAlloc !== null) {
+            blood_free(dtAlloc.ptr, dtAlloc.size);
+          }
+          blood_free(ruleAlloc.ptr, ruleAlloc.size);
         }
-        if (dtAlloc !== null) {
-          blood_free(dtAlloc.ptr, dtAlloc.size);
-        }
-        blood_free(ruleAlloc.ptr, ruleAlloc.size);
       }
     },
   };
